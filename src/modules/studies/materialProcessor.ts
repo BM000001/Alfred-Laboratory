@@ -2,6 +2,7 @@ import { fileRepository, studyTopicRepository, studyFlashcardRepository, studyQu
 import { extractTextDocument } from '../files/documentExtractor';
 import type { StudyTopic } from './types';
 import type { StoredTextExtraction } from '../files/types';
+import type { StudyGeneration, StudyPlan } from './studyGenerationPlan';
 import { assessMaterial, correctMaterial, validateMaterialResources, normalizeMaterial, relevantAmbiguities, structureMaterial, type ProcessingProfile, type Correction } from './materialReliability';
 import { extractStudyDefinitions } from './studyMaterialGeneration';
 
@@ -14,9 +15,10 @@ export interface MaterialProcessingState {
   /** AI-authored lessons tied to their original excerpt. Optional: no IndexedDB migration. */
   aiLessons?: Array<{ id: string; title: string; explanation: string; example: string; check: string; answer: string; sourceExcerpt: string; createdAt: string }>;
   /** Optional validated response awaiting local persistence. Revalidated against the source on resume. */
-  pendingStudyPack?: { version: 1; id: string; payload: unknown; batch?: { start: number; index: number; total: number } };
+  pendingStudyPack?: { version: 1; id: string; payload: unknown; batch?: { start: number; index: number; total: number; order?: 'spread' }; generation?: StudyGeneration };
   /** Batches consulted, not a claim that all concepts were learned or generated. */
-  aiCoverage?: { version: 1; start: number; next: number; total: number };
+  aiCoverage?: { version: 1; start: number; next: number; total: number; order?: 'spread' };
+  aiPlan?: StudyPlan;
   generated?: ReturnType<typeof validateMaterialResources>;
 }
 const active = new Set<string>();

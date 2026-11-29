@@ -2,6 +2,7 @@ import {
   isSameOriginAIAvailable, postPrivateStudyRequest, requestAIStudyQuestions, selectAIStudyChunks, validateAIStudyQuestions,
   type StudySourceChunk, type ValidatedAIStudyQuestion,
 } from './studyRemoteQuestions';
+import type { StudyGeneration } from './studyGenerationPlan';
 
 export type ValidatedAIStudyLesson = {
   title: string;
@@ -27,14 +28,14 @@ function literalEvidence(source: string, answer: string): boolean {
 }
 
 /** Untrusted model output is validated against the exact excerpts sent to the Worker. */
-export function validateAIStudyPack(payload: unknown, chunks: StudySourceChunk[]): ValidatedAIStudyPack {
+export function validateAIStudyPack(payload: unknown, chunks: StudySourceChunk[], generation?: StudyGeneration): ValidatedAIStudyPack {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('Pacote inválido da IA.');
   const value = payload as Record<string, unknown>;
   if (!Array.isArray(value.questions) || !Array.isArray(value.lessons) || !Array.isArray(value.flashcards) ||
       value.questions.length > 3 || value.lessons.length > 3 || value.flashcards.length > 3) {
     throw new Error('Pacote da IA não corresponde ao contrato de estudos.');
   }
-  const questions = validateAIStudyQuestions({ questions: value.questions }, chunks);
+  const questions = validateAIStudyQuestions({ questions: value.questions }, chunks, generation?.difficulty);
   const sources = new Map(chunks.map(chunk => [chunk.chunkId, chunk.text]));
   const lessons: ValidatedAIStudyLesson[] = [];
   const lessonTitles = new Set<string>();
@@ -69,7 +70,7 @@ export function validateAIStudyPack(payload: unknown, chunks: StudySourceChunk[]
     fronts.add(frontKey);
     flashcards.push({ front: item.front.trim(), back: item.back.trim(), sourceExcerpt: excerpt });
   }
-  return { questions, lessons, flashcards };
+  return generation?.targets ? { questions:questions.slice(0,generation.targets.questions), lessons:lessons.slice(0,generation.targets.lessons), flashcards:flashcards.slice(0,generation.targets.flashcards) } : { questions, lessons, flashcards };
 }
 
 export async function requestAIStudyPack(args: {
@@ -80,6 +81,7 @@ export async function requestAIStudyPack(args: {
   signal: AbortSignal;
   fetcher?: typeof fetch;
   chunks?: StudySourceChunk[];
+  generation?: StudyGeneration;
   onValidatedPayload?: (payload: unknown) => Promise<void>;
 }): Promise<ValidatedAIStudyPack> {
   const { configuredOrigin, currentOrigin, sourceText, consent, signal, fetcher = fetch } = args;
@@ -89,15 +91,16 @@ export async function requestAIStudyPack(args: {
   }
   const chunks = args.chunks ?? selectAIStudyChunks(sourceText);
   if (!chunks.length || chunks.length > 3 || chunks.some(chunk => chunk.text.length > 1200 || !sourceText.includes(chunk.text))) throw new Error('Material insuficiente para gerar conteúdos com IA.');
-  const response = await postPrivateStudyRequest(currentOrigin + '/api/studies/prepare', chunks, signal, fetcher);
+  const response = await postPrivateStudyRequest(currentOrigin + '/api/studies/prepare', chunks, signal, fetcher, args.generation);
   // Older private Worker versions only expose the questions endpoint.
   if (response.status === 404) {
+    if (args.generation?.targets) throw new Error('O servidor ainda não oferece geração personalizada.');
     const questions = await requestAIStudyQuestions(args);
     return { questions, lessons: [], flashcards: [] };
   }
   if (!response.ok) throw new Error('A IA não conseguiu preparar as atividades. O original continua salvo.');
   const data: unknown = await response.json();
-  const pack = validateAIStudyPack(data, chunks);
+  const pack = validateAIStudyPack(data, chunks, args.generation);
   if (pack.lessons.length || pack.questions.length || pack.flashcards.length) {
     await args.onValidatedPayload?.(data);
   }

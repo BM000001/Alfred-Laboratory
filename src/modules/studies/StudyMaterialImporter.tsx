@@ -14,11 +14,13 @@ import { isSameOriginAIAvailable } from './studyRemoteQuestions';
 import { prepareMaterialPack } from './materialPackCheckpoint';
 import { saveValidatedAIStudyPack } from './studyAIStudyPackStore';
 import { displayStudyTitle } from './displayStudyTitle';
+import { DEFAULT_STUDY_PLAN, readStudyInventory, type StudyPlan, type StudyInventory } from './studyGenerationPlan';
+import { StudyGenerationSettings } from './StudyGenerationSettings';
 
 const files = createFileService(fileRepository);
 const study = createStudyService(disciplineRepository, studyTopicRepository);
 
-type PendingMaterial = { file: StoredFile; topic?: StudyTopic };
+type PendingMaterial = { file: StoredFile; topic?: StudyTopic; inventory?:StudyInventory };
 
 interface ProcessingStatus { name: string; status: 'processing' | 'success' | 'review' | 'insufficient' | 'awaiting-ai' | 'error'; detail: string; contextSources?: string[]; preparation?: StudyPreparationState; }
 
@@ -95,7 +97,7 @@ export function StudyMaterialImporter({ disciplineId, unit, onProcessed, uploadO
     }
   }
 
-  async function retryAIPack(file: StoredFile, topic?: StudyTopic) {
+  async function retryAIPack(file: StoredFile, topic?: StudyTopic, plan:StudyPlan=DEFAULT_STUDY_PLAN) {
     if (saving || !aiConsent || !aiAvailable) return;
     setSaving(true);
     setError('');
@@ -110,7 +112,7 @@ export function StudyMaterialImporter({ disciplineId, unit, onProcessed, uploadO
       const { pack, finish } = await prepareMaterialPack({ fileId: file.id, disciplineId, topicId: target.id, sourceText: source }, {
         configuredOrigin: aiOrigin, currentOrigin: window.location.origin,
         sourceText: source, consent: aiConsent, signal: controller.signal,
-      });
+      }, plan);
       const saved = await saveValidatedAIStudyPack({
         fileId: file.id, fileName: file.name, disciplineId, topicId: target.id,
         sourceText: source, pack, signal: controller.signal,
@@ -226,7 +228,7 @@ export function StudyMaterialImporter({ disciplineId, unit, onProcessed, uploadO
               const { pack, finish } = await prepareMaterialPack({ fileId: sourceId, disciplineId, topicId: topic.id, sourceText: state.raw.text }, {
                 configuredOrigin: aiOrigin, currentOrigin: window.location.origin,
                 sourceText: state.raw.text, consent: aiConsent, signal: controller.signal,
-              });
+              }, state.aiPlan ?? DEFAULT_STUDY_PLAN);
               const saved = await saveValidatedAIStudyPack({
                 fileId: sourceId, fileName: file.name, disciplineId, topicId: topic.id,
                 sourceText: state.raw.text, pack, signal: controller.signal,
@@ -317,7 +319,7 @@ export function StudyMaterialImporter({ disciplineId, unit, onProcessed, uploadO
       </div>)}
       {aiAvailable && <label className="study-ai-consent">
         <input type="checkbox" checked={aiConsent} disabled={saving} onChange={event => setAIConsent(event.target.checked)} />
-        Autorizo enviar até 3 trechos curtos deste material à IA protegida para preparar aulas, questões e flashcards.
+        Autorizo enviar até 3 trechos curtos por chamada à IA protegida para preparar o conteúdo inicial (6 aulas, 10 questões e 10 flashcards como metas editáveis).
       </label>}
       <button className="primary-action" type="button" onClick={() => { onCloseUpload?.(); void saveAndProcess(); }} disabled={saving || !disciplineId}>{saving ? 'Salvando e processando…' : 'Salvar'}</button>
     </div>}
@@ -359,7 +361,7 @@ export function StudyMaterialImporter({ disciplineId, unit, onProcessed, uploadO
         </ul></details>}
       </article>)}
     </div>}
-    {pending.map(({ file, topic }) => {
+    {pending.map(({ file, topic, inventory }) => {
       const choices = file.processing?.status === 'review' && file.processing.corrected
         ? relevantAmbiguities(file.processing.corrected)[0] : undefined;
       return <article className="study-material-result" key={topic?.id ?? file.id}>
@@ -369,9 +371,9 @@ export function StudyMaterialImporter({ disciplineId, unit, onProcessed, uploadO
             onClick={() => void resume(file, topic, sourceExcerpt)}>Manter: {sourceExcerpt}</button>)}<button className="text-action" type="button" disabled={saving} onClick={() => void resume(file, topic, null)}>Continuar sem usar as definições em disputa</button></>
           : (file.processing?.status === 'awaiting-ai' || file.processing?.status === 'completed') ? <>
             <p role="status">{file.processing?.status === 'completed' ? 'Conteúdo inicial disponível. Continue ampliando com outros trechos.' : 'Fonte analisada. Prepare aulas, questões e flashcards por etapas.'}</p>
-            {file.processing?.aiCoverage && <p role="status">Lotes consultados: {file.processing.aiCoverage.next}/{file.processing.aiCoverage.total}. Isso não garante cobertura de todos os conceitos.</p>}
-            {aiAvailable ? <button className="primary-action" type="button" disabled={saving || !aiConsent || !!(file.processing?.aiCoverage && file.processing.aiCoverage.next >= file.processing.aiCoverage.total && !file.processing.pendingStudyPack)}
-              onClick={() => void retryAIPack(file, topic)}>{file.processing?.pendingStudyPack ? 'Retomar geração salva' : file.processing?.aiCoverage || file.processing?.status === 'completed' ? 'Gerar mais conteúdo com IA' : 'Preparar conteúdo com IA'}</button>
+            {file.processing?.aiCoverage && <p role="status">Lotes consultados na primeira passagem: {Math.min(file.processing.aiCoverage.next,file.processing.aiCoverage.total)}/{file.processing.aiCoverage.total}. Isso não garante cobertura de todos os conceitos.</p>}
+            {aiAvailable ? <StudyGenerationSettings initial={file.processing.aiPlan} inventory={inventory} busy={saving} consent={aiConsent} pending={!!file.processing.pendingStudyPack}
+              onGenerate={plan=>void retryAIPack(file,topic,plan)}/>
               : <p role="status">Geração remota indisponível nesta versão. Abra a prévia autenticada quando estiver publicada.</p>}
           </>
           : <button className="text-action" type="button" disabled={saving} onClick={() => void resume(file, topic)}>Retomar processamento</button>}
@@ -395,5 +397,5 @@ async function loadPending(disciplineId: string, unitId?: string, includeComplet
     const linkedIds = new Set(linked.map(({ file }) => file.id));
     for (const file of filesById.values()) if (!linkedIds.has(file.id)) linked.push({ file });
   }
-  return linked;
+  return includeCompleted ? Promise.all(linked.map(async item=>({...item,inventory:item.file.processing?.topicId?await readStudyInventory(item.file.id,disciplineId,item.file.processing.topicId):undefined}))) : linked;
 }

@@ -7,6 +7,7 @@
  * HTTPS origin configured at build time.
  */
 import type { StudyQuestionDifficulty } from './questionTypes';
+import type { StudyGeneration } from './studyGenerationPlan';
 
 export type StudySourceChunk = { chunkId: string; text: string };
 export type ValidatedAIStudyQuestion = {
@@ -27,6 +28,7 @@ type RequestAIQuestions = {
   signal: AbortSignal;
   fetcher?: typeof fetch;
   chunks?: StudySourceChunk[];
+  generation?: StudyGeneration;
 };
 
 export function isSameOriginAIAvailable(configuredOrigin: string | undefined, currentOrigin: string): boolean {
@@ -62,7 +64,7 @@ function normalizeEvidence(text: string): string {
   return text.normalize('NFC').replace(/\s+/gu, ' ').trim().toLocaleLowerCase('pt-BR');
 }
 
-export function validateAIStudyQuestions(payload: unknown, chunks: StudySourceChunk[]): ValidatedAIStudyQuestion[] {
+export function validateAIStudyQuestions(payload: unknown, chunks: StudySourceChunk[], difficulty: StudyQuestionDifficulty = 'medium'): ValidatedAIStudyQuestion[] {
   if (!payload || typeof payload !== 'object' || !('questions' in payload)) throw new Error('Resposta inválida da IA.');
   const questions = (payload as { questions?: unknown }).questions;
   if (!Array.isArray(questions) || questions.length > 3) throw new Error('Quantidade inválida de questões da IA.');
@@ -94,7 +96,7 @@ export function validateAIStudyQuestions(payload: unknown, chunks: StudySourceCh
       // Always distinguish unmodified evidence from the AI-authored explanation.
       explanation: 'Trecho de origem: ' + excerpt + '\nExplicação gerada por IA: ' + explanation.trim(),
       sourceExcerpt: excerpt,
-      difficulty: 'medium',
+      difficulty,
       subject: 'Questão fundamentada no material',
     });
   }
@@ -103,6 +105,7 @@ export function validateAIStudyQuestions(payload: unknown, chunks: StudySourceCh
 
 export async function postPrivateStudyRequest(
   url: string, chunks: StudySourceChunk[], signal: AbortSignal, fetcher: typeof fetch,
+  generation: StudyGeneration = { count: 3, difficulty: 'medium', goal: 'recordar', kind: 'conceitual' },
 ) {
   let response: Response;
   try {
@@ -113,7 +116,7 @@ export async function postPrivateStudyRequest(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         consent: true, chunks,
-        generation: { count: 3, difficulty: 'medium', goal: 'recordar', kind: 'conceitual' },
+        generation,
       }),
       signal,
     });
@@ -140,7 +143,7 @@ export async function postPrivateStudyRequest(
 }
 
 export async function requestAIStudyQuestions({
-  configuredOrigin, currentOrigin, sourceText, consent, signal, fetcher = fetch, chunks: suppliedChunks,
+  configuredOrigin, currentOrigin, sourceText, consent, signal, fetcher = fetch, chunks: suppliedChunks, generation,
 }: RequestAIQuestions): Promise<ValidatedAIStudyQuestion[]> {
   if (!consent) throw new Error('Autorize o envio de trechos do material antes de usar a IA.');
   if (!isSameOriginAIAvailable(configuredOrigin, currentOrigin)) {
@@ -148,8 +151,8 @@ export async function requestAIStudyQuestions({
   }
   const chunks = suppliedChunks ?? selectAIStudyChunks(sourceText);
   if (!chunks.length || chunks.length > 3 || chunks.some(chunk => chunk.text.length > 1200 || !sourceText.includes(chunk.text))) throw new Error('O material não contém trechos suficientes para elaborar questões com segurança.');
-  const response = await postPrivateStudyRequest(currentOrigin + '/api/studies/questions', chunks, signal, fetcher);
+  const response = await postPrivateStudyRequest(currentOrigin + '/api/studies/questions', chunks, signal, fetcher, generation);
   if (!response.ok) throw new Error('A IA não conseguiu preparar as questões agora. O material foi preservado.');
   const payload: unknown = await response.json();
-  return validateAIStudyQuestions(payload, chunks);
+  return validateAIStudyQuestions(payload, chunks, generation?.difficulty);
 }
