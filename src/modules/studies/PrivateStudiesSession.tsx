@@ -32,6 +32,7 @@ export function PrivateStudiesSession({ build }: { build?: string }) {
     <small>Versão {build?.split(' · ')[0] ?? 'local'}</small>
     <small role="status">{status}</small>
     <a href="/cdn-cgi/access/logout" target="_blank" rel="noopener noreferrer">Renovar sessão</a>
+    <a href="/recover.html">Atualizar interface sem apagar materiais</a>
     <small>Após sair, <a href="/" target="_blank" rel="noopener noreferrer">entre novamente na prévia</a> e retorne a esta aba.</small>
   </aside>;
 }

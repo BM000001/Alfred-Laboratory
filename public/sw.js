@@ -64,7 +64,8 @@ self.addEventListener('fetch', (event) => {
   const scope = new URL(self.registration.scope);
   if (url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname)) return;
 
-  if (PRIVATE_PREVIEW && (url.pathname.startsWith('/cdn-cgi/') || url.pathname.startsWith('/api/') ||
+  if (PRIVATE_PREVIEW && (url.pathname.startsWith('/cdn-cgi/') || url.pathname.startsWith('/api/') || url.pathname === '/recover.html' ||
+      url.pathname === '/recover-interface.js' || url.pathname === '/version.json' ||
       (request.mode === 'navigate' && self.navigator.onLine !== false))) return;
 
   const isOcrAsset = url.pathname.includes(scope.pathname + 'ocr/');

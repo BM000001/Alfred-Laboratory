@@ -7,7 +7,7 @@
     "dev": "vite --host 0.0.0.0",
     "build": "node scripts/copy-ocr-assets.mjs && tsc -b && vite build && node scripts/stamp-release.mjs",
     "preview": "vite preview --host 0.0.0.0",
-    "test": "vitest run && node scripts/validate-apps-script.mjs && node --test scripts/interface-build.test.mjs",
+    "test": "vitest run && node scripts/validate-apps-script.mjs && node --test scripts/interface-build.test.mjs && node --test scripts/recover-interface.test.mjs",
     "test:watch": "vitest",
     "build:pages": "node scripts/copy-ocr-assets.mjs && tsc -b && vite build --mode github-pages && node scripts/stamp-release.mjs",
     "predev": "node scripts/copy-ocr-assets.mjs && node scripts/copy-blockly-media.mjs",
