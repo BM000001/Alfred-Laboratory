@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 import { expect, it, vi } from 'vitest';
 import { fileRepository } from '../../storage/repositories';
 import { prepareMaterialPack } from './materialPackCheckpoint';
+import { DEFAULT_STUDY_PLAN } from './studyGenerationPlan';
 
 it('retoma o pacote validado após reabrir sem consumir uma nova chamada e limpa o checkpoint ao concluir', async () => {
   const text = 'Uma ponte conecta duas margens e permite atravessar um curso de água.';
@@ -48,4 +49,29 @@ it('avança para trechos diferentes e preserva o cursor após concluir o lote', 
   expect(fetcher).toHaveBeenCalledTimes(2);
   await resumed.finish();
   expect((await fileRepository.getById(source.fileId))?.processing?.aiCoverage?.next).toBe(2);
+});
+
+it('preserves the personalized request and difficulty while resuming a saved response',async()=>{
+  const text='A rotação da Terra explica a alternância entre o dia e a noite. A fonte descreve esse fenômeno.';
+  const source={fileId:'personalizado',disciplineId:'geo',topicId:'terra',sourceText:text};
+  await fileRepository.save({id:source.fileId,disciplineId:'geo',name:'terra.txt',blob:new Blob([text]),size:text.length,type:'text/plain',
+    createdAt:'',processing:{version:1,profile:'printed',status:'awaiting-ai',topicId:'terra',stage:'IA',raw:{format:'txt',text,wordCount:17,characterCount:text.length,extractedAt:''}}});
+  const fetcher=vi.fn(async(_url:RequestInfo|URL,init?:RequestInit)=>{
+    const body=JSON.parse(String(init?.body));
+    expect(body.generation.targets).toEqual({lessons:0,questions:1,flashcards:0});
+    expect(body.generation.difficulty).toBe('hard');
+    return new Response(JSON.stringify({questions:[{question:'Qual fenômeno explica a alternância?',answer:'A rotação da Terra',distractors:['O vento','A maré'],explanation:'Conforme a fonte.',chunkId:'trecho-1'}],lessons:[],flashcards:[]}));
+  });
+  const request={configuredOrigin:'https://preview.example',currentOrigin:'https://preview.example',consent:true,signal:new AbortController().signal,sourceText:text,fetcher};
+  const plan={...DEFAULT_STUDY_PLAN,lessons:0,questions:1,flashcards:0,difficulty:'hard' as const};
+  const first=await prepareMaterialPack(source,request,plan);
+  const resumed=await prepareMaterialPack(source,request,plan);
+  expect(first.pack.questions[0].difficulty).toBe('hard');
+  expect(resumed.pack).toEqual(first.pack);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  await resumed.finish();
+  const stored=await fileRepository.getById(source.fileId);
+  expect(stored?.processing?.aiPlan).toEqual(plan);
+  expect(stored?.processing?.aiCoverage?.next).toBe(1);
+  expect(stored?.processing?.pendingStudyPack).toBeUndefined();
 });

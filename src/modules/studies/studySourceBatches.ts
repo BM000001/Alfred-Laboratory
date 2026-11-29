@@ -27,7 +27,7 @@ export function studySourceBatches(source: string): StudySourceChunk[][] {
 export function spreadBatchOrder(total:number):number[] {
   if (!Number.isInteger(total)||total<1) return [];
   if(total===1) return [0];
-  const order=[0,total-1], queue:[[number,number]]|[number,number][]=[[0,total-1]];
+  const order=[0,total-1], queue:[number,number][]=[[0,total-1]];
   for(let i=0;i<queue.length;i++){
     const [left,right]=queue[i];
     if(right-left<2) continue;

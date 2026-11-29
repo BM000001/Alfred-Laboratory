@@ -33,6 +33,9 @@ export function nextStudyGeneration(plan:StudyPlan, inventory:StudyInventory): S
     flashcards:Math.min(2,Math.max(0,plan.flashcards-inventory.flashcards))};
   if (!targets.lessons&&!targets.questions&&!targets.flashcards) return;
   const levels:StudyQuestionDifficulty[]=['easy','medium','hard'];
-  const difficulty=plan.difficulty==='mixed'?levels.reduce((best,level)=>inventory.levels[level]<inventory.levels[best]?level:best,levels[0]):plan.difficulty;
+  const levelTargets:Record<StudyQuestionDifficulty,number>={easy:Math.ceil(plan.questions/3),medium:Math.floor((plan.questions+1)/3),hard:Math.floor(plan.questions/3)};
+  const remaining=(level:StudyQuestionDifficulty)=>Math.max(0,levelTargets[level]-inventory.levels[level]);
+  const difficulty=plan.difficulty==='mixed'?levels.reduce((best,level)=>remaining(level)>remaining(best)?level:best,levels[0]):plan.difficulty;
+  if(plan.difficulty==='mixed'&&targets.questions>0) targets.questions=Math.min(targets.questions,remaining(difficulty));
   return {count:3,targets,difficulty,goal:difficulty==='easy'?'recordar':difficulty==='medium'?'comparar':'aplicar',kind:difficulty==='hard'?'pratica':'conceitual'};
 }
