@@ -79,6 +79,7 @@ export async function requestAIStudyPack(args: {
   consent: boolean;
   signal: AbortSignal;
   fetcher?: typeof fetch;
+  chunks?: StudySourceChunk[];
   onValidatedPayload?: (payload: unknown) => Promise<void>;
 }): Promise<ValidatedAIStudyPack> {
   const { configuredOrigin, currentOrigin, sourceText, consent, signal, fetcher = fetch } = args;
@@ -86,8 +87,8 @@ export async function requestAIStudyPack(args: {
   if (!isSameOriginAIAvailable(configuredOrigin, currentOrigin)) {
     throw new Error('IA indisponível fora da prévia HTTPS autenticada.');
   }
-  const chunks = selectAIStudyChunks(sourceText);
-  if (!chunks.length) throw new Error('Material insuficiente para gerar conteúdos com IA.');
+  const chunks = args.chunks ?? selectAIStudyChunks(sourceText);
+  if (!chunks.length || chunks.length > 3 || chunks.some(chunk => chunk.text.length > 1200 || !sourceText.includes(chunk.text))) throw new Error('Material insuficiente para gerar conteúdos com IA.');
   const response = await postPrivateStudyRequest(currentOrigin + '/api/studies/prepare', chunks, signal, fetcher);
   // Older private Worker versions only expose the questions endpoint.
   if (response.status === 404) {

@@ -1,34 +1,46 @@
 import { openAlfredDatabase, STORE_NAMES } from '../../storage/database';
+import { studyQuestionRepository, studyFlashcardRepository } from '../../storage/repositories';
 import type { StoredFile } from '../files/types';
 import { requestAIStudyPack, validateAIStudyPack } from './studyRemotePack';
 import { isSameOriginAIAvailable, selectAIStudyChunks } from './studyRemoteQuestions';
+import { studySourceBatches } from './studySourceBatches';
 
-type PendingPack = NonNullable<NonNullable<StoredFile['processing']>['pendingStudyPack']>;
+type State = NonNullable<StoredFile['processing']>;
+type PendingPack = NonNullable<State['pendingStudyPack']>;
+type Batch = NonNullable<PendingPack['batch']>;
 type Source = { fileId: string; disciplineId: string; topicId: string; sourceText: string };
+type Mutation = { write?: PendingPack; remove?: string; advance?: Batch };
 
-async function checkpoint(source: Source, write?: PendingPack, remove?: string) {
+async function checkpoint(source: Source, mutation?: Mutation) {
   const db = await openAlfredDatabase();
   try {
-    return await new Promise<PendingPack | undefined>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAMES.files, write || remove ? 'readwrite' : 'readonly');
+    return await new Promise<State>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAMES.files, mutation ? 'readwrite' : 'readonly');
       const store = tx.objectStore(STORE_NAMES.files);
       const get = store.get(source.fileId);
-      let pending: PendingPack | undefined;
-      tx.onabort = () => reject(tx.error ?? new Error('O material ou a unidade mudou.'));
-      tx.oncomplete = () => resolve(pending);
+      let snapshot: State;
+      tx.onabort = () => reject(tx.error ?? new Error('O material, a unidade ou a geração mudou. Reabra o material.'));
+      tx.oncomplete = () => resolve(snapshot);
       get.onsuccess = () => {
         const file: StoredFile | undefined = get.result;
         const state = file?.processing;
         if (!file || !state || file.disciplineId !== source.disciplineId || state.topicId !== source.topicId ||
             state.raw?.text !== source.sourceText) { tx.abort(); return; }
-        pending = state.pendingStudyPack;
-        if (remove && pending?.id === remove) {
-          delete state.pendingStudyPack;
-          store.put(file);
-        } else if (write) {
-          state.pendingStudyPack = write;
-          store.put(file);
+        snapshot = state;
+        if (!mutation) return;
+        const pending = state.pendingStudyPack;
+        if (mutation.remove && pending?.id !== mutation.remove) { tx.abort(); return; }
+        if (mutation.write && pending) { tx.abort(); return; }
+        if (mutation.advance) {
+          const {start, index, total} = mutation.advance;
+          const cursor = state.aiCoverage;
+          if ((!mutation.remove && pending) || (cursor && (cursor.next !== index || cursor.start !== start || cursor.total !== total)) ||
+              (!cursor && index !== 0)) { tx.abort(); return; }
+          state.aiCoverage = {version:1, start, next:index + 1, total};
         }
+        if (mutation.remove) delete state.pendingStudyPack;
+        if (mutation.write) state.pendingStudyPack = mutation.write;
+        store.put(file);
       };
     });
   } finally { db.close(); }
@@ -38,23 +50,44 @@ export async function prepareMaterialPack(source: Source, request: Parameters<ty
   request.signal.throwIfAborted();
   if (!request.consent || !isSameOriginAIAvailable(request.configuredOrigin, request.currentOrigin) ||
       source.sourceText !== request.sourceText) throw new Error('Origem, consentimento ou material inválido.');
-  let pending = await checkpoint(source);
-  const chunks = selectAIStudyChunks(source.sourceText);
+  let state = await checkpoint(source);
+  const batches = studySourceBatches(source.sourceText);
+  if (!batches.length) throw new Error('Material insuficiente para gerar conteúdos com IA.');
+  const pending = state.pendingStudyPack;
   if (pending?.version === 1) {
     try {
+      const batch = pending.batch;
+      const chunks = batch && batch.total === batches.length && batch.index >= 0 && batch.index < batch.total
+        ? batches[(batch.start + batch.index) % batch.total] : batch ? [] : selectAIStudyChunks(source.sourceText);
       const pack = validateAIStudyPack(pending.payload, chunks);
       if (pack.lessons.length || pack.questions.length || pack.flashcards.length) {
-        const id = pending.id;
-        return { pack, finish: () => checkpoint(source, undefined, id) };
+        return {pack, finish: () => checkpoint(source, {remove:pending.id, advance:batch})};
       }
-    } catch { /* A malformed saved response is replaced by a fresh request. */ }
-    await checkpoint(source, undefined, pending.id);
+    } catch { /* Invalid saved response can be replaced by a fresh request. */ }
+    state = await checkpoint(source, {remove:pending.id});
   }
+  const saved = state.aiCoverage;
+  if (saved && (saved.total !== batches.length || saved.start < 0 || saved.start >= batches.length || saved.next < 0)) {
+    throw new Error('O texto ou o plano de geração mudou. Preserve o material e revise a preparação.');
+  }
+  let start = saved?.start ?? 0;
+  const index = saved?.next ?? 0;
+  if (!saved && batches.length > 1) {
+    // Existing installations used only the first excerpts. Prefer fresh regions
+    // first, then return to the first batch at the end; nothing is marked covered.
+    const [questions, cards] = await Promise.all([studyQuestionRepository.getAll(), studyFlashcardRepository.getAll()]);
+    const legacy = (state.aiLessons?.length ?? 0) > 0 || [...questions, ...cards].some(item =>
+      item.sourceFileId === source.fileId && item.topicId === source.topicId && item.id.startsWith('ai:'));
+    if (legacy) start = 1;
+  }
+  if (index >= batches.length) throw new Error('Todos os lotes de texto foram consultados. Os conteúdos anteriores permanecem salvos.');
+  const batch = {start,index,total:batches.length};
+  const chunks = batches[(start + index) % batches.length];
   let id: string | undefined;
-  const pack = await requestAIStudyPack({...request, onValidatedPayload: async payload => {
+  const pack = await requestAIStudyPack({...request, chunks, onValidatedPayload: async payload => {
     if (JSON.stringify(payload).length > 64000) throw new Error('Resposta excedeu o limite do pacote.');
     id = crypto.randomUUID();
-    await checkpoint(source, {version:1, id, payload});
+    await checkpoint(source, {write:{version:1, id, payload, batch}});
   }});
-  return { pack, finish: () => id ? checkpoint(source, undefined, id) : Promise.resolve(undefined) };
+  return {pack, finish: () => checkpoint(source, {remove:id,advance:batch})};
 }

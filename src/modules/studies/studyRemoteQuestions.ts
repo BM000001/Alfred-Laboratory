@@ -26,6 +26,7 @@ type RequestAIQuestions = {
   consent: boolean;
   signal: AbortSignal;
   fetcher?: typeof fetch;
+  chunks?: StudySourceChunk[];
 };
 
 export function isSameOriginAIAvailable(configuredOrigin: string | undefined, currentOrigin: string): boolean {
@@ -139,14 +140,14 @@ export async function postPrivateStudyRequest(
 }
 
 export async function requestAIStudyQuestions({
-  configuredOrigin, currentOrigin, sourceText, consent, signal, fetcher = fetch,
+  configuredOrigin, currentOrigin, sourceText, consent, signal, fetcher = fetch, chunks: suppliedChunks,
 }: RequestAIQuestions): Promise<ValidatedAIStudyQuestion[]> {
   if (!consent) throw new Error('Autorize o envio de trechos do material antes de usar a IA.');
   if (!isSameOriginAIAvailable(configuredOrigin, currentOrigin)) {
     throw new Error('Geração por IA indisponível nesta origem. Abra uma prévia HTTPS autenticada.');
   }
-  const chunks = selectAIStudyChunks(sourceText);
-  if (!chunks.length) throw new Error('O material não contém trechos suficientes para elaborar questões com segurança.');
+  const chunks = suppliedChunks ?? selectAIStudyChunks(sourceText);
+  if (!chunks.length || chunks.length > 3 || chunks.some(chunk => chunk.text.length > 1200 || !sourceText.includes(chunk.text))) throw new Error('O material não contém trechos suficientes para elaborar questões com segurança.');
   const response = await postPrivateStudyRequest(currentOrigin + '/api/studies/questions', chunks, signal, fetcher);
   if (!response.ok) throw new Error('A IA não conseguiu preparar as questões agora. O material foi preservado.');
   const payload: unknown = await response.json();

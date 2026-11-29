@@ -63,10 +63,10 @@ export function StudyMaterialImporter({ disciplineId, unit, onProcessed, uploadO
 
   useEffect(() => {
     let active = true;
-    loadPending(disciplineId, unit?.id).then((items) => { if (active) setPending(items); })
+    loadPending(disciplineId, unit?.id, aiAvailable).then((items) => { if (active) setPending(items); })
       .catch(() => { if (active) setError('Não foi possível carregar o processamento salvo.'); });
     return () => { active = false; };
-  }, [disciplineId, unit?.id]);
+  }, [disciplineId, unit?.id, aiAvailable]);
 
   useEffect(() => () => {
     cancelRef.current = true;
@@ -89,7 +89,7 @@ export function StudyMaterialImporter({ disciplineId, unit, onProcessed, uploadO
       setError(cause instanceof Error ? cause.message : 'Não foi possível retomar este material.');
     } finally {
       processingController.current = null;
-      try { setPending(await loadPending(disciplineId, unit?.id)); }
+      try { setPending(await loadPending(disciplineId, unit?.id, aiAvailable)); }
       catch { setError('Não foi possível atualizar o processamento salvo.'); }
       setSaving(false);
     }
@@ -117,7 +117,7 @@ export function StudyMaterialImporter({ disciplineId, unit, onProcessed, uploadO
         onSaved: (kind, count) => setAINotice('Salvando ' + count + ' novo(s) item(ns) de ' + kind + '…'),
       });
       await finish();
-      setAINotice('IA: ' + saved.lessonsAdded + ' aula(s), ' +
+      setAINotice((saved.lessonsAdded + saved.questionsAdded + saved.flashcardsAdded === 0 ? 'Este lote não produziu itens novos validados. Você pode continuar com o próximo lote. ' : '') + 'IA: ' + saved.lessonsAdded + ' aula(s), ' +
         saved.questionsAdded + ' questão(ões) e ' + saved.flashcardsAdded +
         ' flashcard(s) novos salvos com origem identificada.');
       await onProcessed?.();
@@ -127,7 +127,7 @@ export function StudyMaterialImporter({ disciplineId, unit, onProcessed, uploadO
     } finally {
       processingController.current = null;
       setSaving(false);
-      try { setPending(await loadPending(disciplineId, unit?.id)); }
+      try { setPending(await loadPending(disciplineId, unit?.id, aiAvailable)); }
       catch { setError('Não foi possível atualizar a lista de materiais pendentes.'); }
     }
   }
@@ -275,7 +275,7 @@ export function StudyMaterialImporter({ disciplineId, unit, onProcessed, uploadO
       if (cancelRef.current) setError('Processamento interrompido. Os arquivos salvos podem ser retomados.');
       setStaged((current) => current.filter((file) => !storedOriginals.has(file)));
       if (storedChanges) {
-        try { setPending(await loadPending(disciplineId, unit?.id)); await onProcessed?.(); }
+        try { setPending(await loadPending(disciplineId, unit?.id, aiAvailable)); await onProcessed?.(); }
         catch { setError('Os materiais foram salvos, mas a tela não conseguiu atualizar. Recarregue para ver os recursos.'); }
       }
     } catch (cause) {
@@ -367,10 +367,11 @@ export function StudyMaterialImporter({ disciplineId, unit, onProcessed, uploadO
         {choices?.length ? <><p>Os trechos usam o mesmo termo com predicados opostos. Confira o contexto antes de escolher.</p>{choices.map(({ sourceExcerpt }) =>
           <button className="text-action" type="button" key={sourceExcerpt} disabled={saving}
             onClick={() => void resume(file, topic, sourceExcerpt)}>Manter: {sourceExcerpt}</button>)}<button className="text-action" type="button" disabled={saving} onClick={() => void resume(file, topic, null)}>Continuar sem usar as definições em disputa</button></>
-          : file.processing?.status === 'awaiting-ai' ? <>
-            <p role="status">Fonte analisada. Aulas e flashcards aguardam geração por IA.</p>
-            {aiAvailable ? <button className="primary-action" type="button" disabled={saving || !aiConsent}
-              onClick={() => void retryAIPack(file, topic)}>Preparar conteúdo com IA</button>
+          : (file.processing?.status === 'awaiting-ai' || file.processing?.status === 'completed') ? <>
+            <p role="status">{file.processing?.status === 'completed' ? 'Conteúdo inicial disponível. Continue ampliando com outros trechos.' : 'Fonte analisada. Prepare aulas, questões e flashcards por etapas.'}</p>
+            {file.processing?.aiCoverage && <p role="status">Lotes consultados: {file.processing.aiCoverage.next}/{file.processing.aiCoverage.total}. Isso não garante cobertura de todos os conceitos.</p>}
+            {aiAvailable ? <button className="primary-action" type="button" disabled={saving || !aiConsent || !!(file.processing?.aiCoverage && file.processing.aiCoverage.next >= file.processing.aiCoverage.total && !file.processing.pendingStudyPack)}
+              onClick={() => void retryAIPack(file, topic)}>{file.processing?.pendingStudyPack ? 'Retomar geração salva' : file.processing?.aiCoverage || file.processing?.status === 'completed' ? 'Gerar mais conteúdo com IA' : 'Preparar conteúdo com IA'}</button>
               : <p role="status">Geração remota indisponível nesta versão. Abra a prévia autenticada quando estiver publicada.</p>}
           </>
           : <button className="text-action" type="button" disabled={saving} onClick={() => void resume(file, topic)}>Retomar processamento</button>}
@@ -381,10 +382,10 @@ export function StudyMaterialImporter({ disciplineId, unit, onProcessed, uploadO
 }
 
 
-async function loadPending(disciplineId: string, unitId?: string) {
+async function loadPending(disciplineId: string, unitId?: string, includeCompleted = false) {
   const [topics, stored] = await Promise.all([study.listTopics(), fileRepository.getAll()]);
   const filesById = new Map(stored.filter((file) => file.disciplineId === disciplineId && file.processing
-    && file.processing.status !== 'completed').map((file) => [file.id, file]));
+    && (file.processing.status !== 'completed' || (includeCompleted && !!file.processing.raw?.text && !!file.processing.topicId))).map((file) => [file.id, file]));
   const linked: PendingMaterial[] = topics.flatMap((topic) => {
     if (topic.disciplineId !== disciplineId || (unitId && topic.id !== unitId) || !topic.sourceFileId) return [];
     const file = filesById.get(topic.sourceFileId);
