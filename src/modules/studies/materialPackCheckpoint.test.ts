@@ -134,6 +134,18 @@ it('fills the initial targets across the source, resumes locally and keeps saved
   await saveNext({...initial, lessons:8, scope:'batch', batch:2});
   expect((await fileRepository.getById(source.fileId))?.processing?.aiCoverage).toEqual(cursor);
   expect((await inventory()).lessons).toBe(8);
+  const alternativeLesson = expanded![0];
+  const alternative = {...initial, lessons:9, alternativeLessonId:alternativeLesson.id};
+  const beforeAlternative = fetcher.mock.calls.length;
+  await prepareMaterialPack(source, request, alternative);
+  const body = JSON.parse(String(fetcher.mock.calls.at(-1)?.[1]?.body));
+  expect(body.chunks).toEqual([{chunkId:'trecho-1',text:alternativeLesson.sourceExcerpt}]);
+  expect(body.generation.variant).toBe('alternative');
+  expect(JSON.stringify(body)).not.toContain(alternativeLesson.id);
+  await saveNext();
+  expect(fetcher).toHaveBeenCalledTimes(beforeAlternative + 1);
+  expect((await inventory()).lessons).toBe(9);
+  expect((await fileRepository.getById(source.fileId))?.processing?.aiCoverage).toEqual(cursor);
   const [originalQuestion] = (await studyQuestionRepository.getAll()).filter(question => question.sourceFileId === source.fileId);
   const attempt = {id:'erro-preservado', disciplineId:source.disciplineId, startedAt:'2026-11-30T09:00:00Z',
     completedAt:'2026-11-30T09:01:00Z', totalQuestions:1, correctAnswers:0,

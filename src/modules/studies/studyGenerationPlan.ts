@@ -9,13 +9,14 @@ export const STUDY_OBJECTIVES = {
 } as const;
 export const STUDY_DEPTHS = { concise: 'Breve', standard: 'Padrão', detailed: 'Detalhada' } as const;
 type Pedagogy = { objective?: keyof typeof STUDY_OBJECTIVES; depth?: keyof typeof STUDY_DEPTHS };
-export type StudyPlan = StudyCounts & Pedagogy & { difficulty: StudyQuestionDifficulty | 'mixed'; scope:'all' | 'batch'; batch?: number };
-export type StudyGeneration = { count: 1|2|3; difficulty:StudyQuestionDifficulty; goal:'recordar'|'comparar'|'aplicar'; kind:'conceitual'|'pratica'; targets?:StudyCounts } & Pedagogy;
+export type StudyPlan = StudyCounts & Pedagogy & { difficulty: StudyQuestionDifficulty | 'mixed'; scope:'all' | 'batch'; batch?: number; alternativeLessonId?: string };
+export type StudyGeneration = { count: 1|2|3; difficulty:StudyQuestionDifficulty; goal:'recordar'|'comparar'|'aplicar'; kind:'conceitual'|'pratica'; targets?:StudyCounts; variant?: 'alternative' } & Pedagogy;
 export const DEFAULT_STUDY_PLAN: StudyPlan = {scope:'all',lessons:6,questions:10,flashcards:10,difficulty:'mixed'};
 export const PLAN_LIMITS = {lessons:30,questions:100,flashcards:100} as const;
 
 export function validStudyPlan(plan:StudyPlan): boolean {
   return (plan.scope === 'all' || (plan.scope === 'batch' && Number.isSafeInteger(plan.batch) && (plan.batch ?? 0) > 0)) && ['easy','medium','hard','mixed'].includes(plan.difficulty) &&
+    (plan.alternativeLessonId === undefined || (plan.scope === 'all' && !!plan.alternativeLessonId)) &&
     (plan.objective === undefined || Object.hasOwn(STUDY_OBJECTIVES, plan.objective)) &&
     (plan.depth === undefined || Object.hasOwn(STUDY_DEPTHS, plan.depth)) &&
     (['lessons','questions','flashcards'] as const).every(k=>Number.isInteger(plan[k]) && plan[k]>=0 && plan[k]<=PLAN_LIMITS[k]) &&
@@ -24,6 +25,7 @@ export function validStudyPlan(plan:StudyPlan): boolean {
 
 export type StudyInventory = StudyCounts & {
   levels: Record<StudyQuestionDifficulty, number>;
+  lessonsForAlternative?: Array<{ id: string; title: string }>;
   coverage?: { total: number; withContent: number; reviewBatch?: number; gaps: Array<{ batch: number; excerpt: string }> };
 };
 
@@ -44,6 +46,8 @@ export async function readStudyInventory(fileId:string,disciplineId:string,topic
     },
   };
   if (includeCoverage && state?.raw?.text) {
+    inventory.lessonsForAlternative = lessons.filter(lesson => lesson.sourceExcerpt.length >= 40 && lesson.sourceExcerpt.length <= 1200)
+      .map(({id,title}) => ({id,title}));
     const preferSections = state.aiCoverage ? state.aiCoverage.order === 'sections'
       : state.pendingStudyPack?.batch ? state.pendingStudyPack.batch.order === 'sections' : true;
     const batches = studySourceBatches(state.raw.text, preferSections);
@@ -85,5 +89,5 @@ export function nextStudyGeneration(plan:StudyPlan, inventory:StudyInventory): S
   const remaining=(level:StudyQuestionDifficulty)=>Math.max(0,levelTargets[level]-inventory.levels[level]);
   const difficulty=plan.difficulty==='mixed'?levels.reduce((best,level)=>remaining(level)>remaining(best)?level:best,levels[0]):plan.difficulty;
   if(plan.difficulty==='mixed'&&targets.questions>0) targets.questions=Math.min(targets.questions,remaining(difficulty));
-  return {count:3,targets,difficulty,...(plan.objective ? {objective:plan.objective} : {}),...(plan.depth ? {depth:plan.depth} : {}),goal:difficulty==='easy'?'recordar':difficulty==='medium'?'comparar':'aplicar',kind:difficulty==='hard'?'pratica':'conceitual'};
+  return {count:3,targets,difficulty,...(plan.alternativeLessonId ? {variant:'alternative' as const} : {}),...(plan.objective ? {objective:plan.objective} : {}),...(plan.depth ? {depth:plan.depth} : {}),goal:difficulty==='easy'?'recordar':difficulty==='medium'?'comparar':'aplicar',kind:difficulty==='hard'?'pratica':'conceitual'};
 }

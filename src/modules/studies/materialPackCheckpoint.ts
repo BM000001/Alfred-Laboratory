@@ -63,18 +63,24 @@ export async function prepareMaterialPack(source: Source, request: Parameters<ty
   const order = state.aiCoverage ? state.aiCoverage.order
     : pending?.batch ? pending.batch.order : (plan ?? state.aiPlan) ? 'sections' as const : undefined;
   const batches = studySourceBatches(source.sourceText, order === 'sections');
+  function chunksForBatch(batch: Batch) {
+    if (!batch.lessonId) return batches[batchPosition(batch)] ?? [];
+    const excerpt = state.aiLessons?.find(lesson => lesson.id === batch.lessonId)?.sourceExcerpt;
+    return excerpt && excerpt.length >= 40 && excerpt.length <= 1200 && source.sourceText.includes(excerpt)
+      ? [{chunkId: 'trecho-1', text: excerpt}] : [];
+  }
   if (!batches.length) throw new Error('Material insuficiente para gerar conteúdos com IA.');
   if (pending?.version === 1) {
     try {
       const batch = pending.batch;
       const chunks = batch && batch.total === batches.length && batch.index >= 0
-        ? batches[batchPosition(batch)] : batch ? [] : selectAIStudyChunks(source.sourceText);
+        ? chunksForBatch(batch) : batch ? [] : selectAIStudyChunks(source.sourceText);
       const pack = validateAIStudyPack(pending.payload, chunks, pending.generation);
       if (chunks.length) return {pack, finish: () => checkpoint(source, {remove:pending.id, advance:batch?.focused ? undefined : batch})};
     } catch { /* Invalid saved response can be replaced by a fresh request. */ }
     state = await checkpoint(source, {remove:pending.id});
   }
-  if (plan) state = await checkpoint(source, {plan});
+  if (plan && !plan.alternativeLessonId) state = await checkpoint(source, {plan});
   const activePlan = plan ?? state.aiPlan;
   const generation = activePlan ? nextStudyGeneration(activePlan, await readStudyInventory(source.fileId,source.disciplineId,source.topicId)) : undefined;
   if (activePlan && !generation) throw new Error('Metas iniciais atingidas. Aumente as metas para ampliar o conteúdo.');
@@ -100,7 +106,12 @@ export async function prepareMaterialPack(source: Source, request: Parameters<ty
     batch.index = selected;
     batch.focused = true;
   }
-  const chunks = batches[batchPosition(batch)];
+  if (activePlan?.alternativeLessonId) {
+    batch.focused = true;
+    batch.lessonId = activePlan.alternativeLessonId;
+  }
+  const chunks = chunksForBatch(batch);
+  if (!chunks.length) throw new Error('O trecho de origem da aula selecionada não está disponível.');
   let id: string | undefined;
   const pack = await requestAIStudyPack({...request, chunks, ...(generation?{generation}:{}), onValidatedPayload: async payload => {
     if (JSON.stringify(payload).length > 64000) throw new Error('Resposta excedeu o limite do pacote.');

@@ -6,6 +6,7 @@ export function StudyGenerationSettings({initial,inventory,busy,consent,pending,
   onGenerate:(plan:StudyPlan)=>void;
 }){
   const [plan,setPlan]=useState<StudyPlan>(initial??DEFAULT_STUDY_PLAN);
+  const [lessonId, setLessonId] = useState('');
   const reached=!!inventory&&(['lessons','questions','flashcards'] as const).every(key=>inventory[key]>=plan[key]);
   function addToInventory(kind: 'lessons' | 'questions', objective: StudyPlan['objective'], batch?: number) {
     if (!inventory || inventory[kind] >= PLAN_LIMITS[kind]) return;
@@ -68,6 +69,19 @@ export function StudyGenerationSettings({initial,inventory,busy,consent,pending,
           onClick={() => addToInventory('lessons', 'learn', inventory.coverage?.gaps[0].batch)}>Complementar o primeiro lote pendente</button>}
       <button className="text-action" type="button" disabled={!consent || inventory.questions >= PLAN_LIMITS.questions}
         onClick={() => addToInventory('questions', 'practice')}>Praticar com uma nova questão</button>
+      {!!inventory.lessonsForAlternative?.length && <div>
+        <label className="field-label">Aula para regenerar
+          <select value={lessonId} onChange={event => setLessonId(event.target.value)}>
+            <option value="">Escolher aula</option>
+            {inventory.lessonsForAlternative.map(lesson => <option key={lesson.id} value={lesson.id}>{lesson.title}</option>)}
+          </select>
+        </label>
+        <button className="text-action" type="button" disabled={!consent || !lessonId || inventory.lessons >= PLAN_LIMITS.lessons}
+          onClick={() => onGenerate({
+            scope:'all', alternativeLessonId:lessonId, difficulty:plan.difficulty, depth:plan.depth,
+            lessons:inventory.lessons + 1, questions:inventory.questions, flashcards:inventory.flashcards,
+          })}>Regenerar como aula alternativa</button>
+      </div>}
       {!!inventory.coverage?.reviewBatch &&
         <button className="text-action" type="button" disabled={!consent || inventory.questions >= PLAN_LIMITS.questions}
           onClick={() => addToInventory('questions', 'diagnose', inventory.coverage?.reviewBatch)}>Revisar um erro recente</button>}
