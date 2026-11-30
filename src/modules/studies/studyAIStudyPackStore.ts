@@ -1,5 +1,7 @@
 import { fileRepository, studyFlashcardRepository, studyQuestionRepository } from '../../storage/repositories';
 import { saveValidatedAIStudyQuestions } from './studyAIQuestionStore';
+import { similarStudyContent, studyTextKey } from './studyContentSimilarity';
+import { readStudyInventory, nextStudyGeneration } from './studyGenerationPlan';
 import type { ValidatedAIStudyPack } from './studyRemotePack';
 
 type SavePackArgs = {
@@ -39,22 +41,24 @@ export async function saveValidatedAIStudyPack({
   onSaved?.('questions', questionsAdded);
 
   const existingCards = await studyFlashcardRepository.getAll();
-  const cardKeys = new Set(existingCards.filter(c => c.disciplineId === disciplineId && c.topicId === topicId).map(c => normalize(c.front)));
+  const relatedCards = existingCards.filter(c => c.disciplineId === disciplineId && c.topicId === topicId);
   const cardIds = new Set(existingCards.map(c => c.id));
   let flashcardsAdded = 0;
   for (const card of pack.flashcards) {
     signal.throwIfAborted();
     if (!sourceText.includes(card.sourceExcerpt) || !normalize(card.sourceExcerpt).includes(normalize(card.back))) continue;
-    const key = normalize(card.front);
     const id = 'ai:' + fileId + ':card:' + fingerprint(card.front + ':' + card.sourceExcerpt);
-    if (cardKeys.has(key) || cardIds.has(id)) continue;
+    if (cardIds.has(id) || relatedCards.some(item => normalize(item.front) === normalize(card.front) ||
+      (studyTextKey(item.back) === studyTextKey(card.back) && similarStudyContent(item.front, card.front)))) continue;
     const createdAt = new Date().toISOString();
-    await studyFlashcardRepository.save({
+    const storedCard = {
       id, disciplineId, topicId, sourceFileId: fileId, sourceFileName: fileName,
       sourceExcerpt: card.sourceExcerpt, front: card.front, back: card.back,
       createdAt, nextReviewAt: createdAt, intervalDays: 0, reviewCount: 0,
-    });
-    cardKeys.add(key); cardIds.add(id);
+    };
+    await studyFlashcardRepository.save(storedCard);
+    relatedCards.push(storedCard);
+    cardIds.add(id);
     flashcardsAdded++;
   }
   onSaved?.('flashcards', flashcardsAdded);
@@ -72,7 +76,9 @@ export async function saveValidatedAIStudyPack({
   for (const lesson of pack.lessons) {
     if (!sourceText.includes(lesson.sourceExcerpt) || !normalize(lesson.sourceExcerpt).includes(normalize(lesson.answer))) continue;
     const id = 'ai:' + fileId + ':lesson:' + fingerprint(lesson.title + ':' + lesson.sourceExcerpt);
-    if (lessonIds.has(id) || lessonTitles.has(normalize(lesson.title))) continue;
+    if (lessonIds.has(id) || lessonTitles.has(normalize(lesson.title)) ||
+      lessons.some(item => similarStudyContent(item.explanation, lesson.explanation) &&
+        studyTextKey(item.answer) === studyTextKey(lesson.answer))) continue;
     lessons.push({ ...lesson, id, createdAt: now });
     lessonIds.add(id); lessonTitles.add(normalize(lesson.title));
     lessonsAdded++;
@@ -87,11 +93,15 @@ export async function saveValidatedAIStudyPack({
     item.disciplineId === disciplineId && item.topicId === topicId && item.sourceFileId === fileId);
   const readyCards = (await studyFlashcardRepository.getAll()).some(item =>
     item.disciplineId === disciplineId && item.topicId === topicId && item.sourceFileId === fileId);
-  if (updated?.processing?.aiLessons?.length && readyQuestions && readyCards) {
+  const plan = updated?.processing?.aiPlan;
+  const reached = plan
+    ? !nextStudyGeneration(plan, await readStudyInventory(fileId, disciplineId, topicId))
+    : Boolean(updated?.processing?.aiLessons?.length && readyQuestions && readyCards);
+  if (updated?.processing && reached) {
     signal.throwIfAborted();
     await fileRepository.save({
       ...updated,
-      processing: { ...updated.processing, status: 'completed', stage: 'Aulas, questões e flashcards preparados por IA.' },
+      processing: { ...updated.processing, status: 'completed', stage: 'Há conteúdo de IA disponível para estudar.' },
     });
   }
   return { questionsAdded, flashcardsAdded, lessonsAdded };

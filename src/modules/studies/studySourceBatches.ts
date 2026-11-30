@@ -1,19 +1,28 @@
 import type { StudySourceChunk } from './studyRemoteQuestions';
 
 /** Literal, bounded windows of the original extracted text; never a generated summary. */
-export function studySourceBatches(source: string): StudySourceChunk[][] {
+export function studySourceBatches(source: string, preferSections = false): StudySourceChunk[][] {
   const pieces: string[] = [];
   for (let offset = 0; offset < source.length;) {
     let end = Math.min(offset + 1200, source.length);
     if (end < source.length) {
       const candidate = source.slice(offset, end);
       const boundary = Math.max(candidate.lastIndexOf('\n'), candidate.lastIndexOf(' '), candidate.lastIndexOf('\t'));
-      if (boundary >= 600) end = offset + boundary + 1;
+      const paragraph = preferSections ? candidate.lastIndexOf('\n\n') : -1;
+      const sentence = preferSections ? candidate.lastIndexOf('. ') : -1;
+      if (paragraph >= 400) end = offset + paragraph + 2;
+      else if (sentence >= 600) end = offset + sentence + 2;
+      else if (boundary >= 600) end = offset + boundary + 1;
+      if (preferSections && source.length - end < 40 && source.length - offset <= 1200) end = source.length;
       // Do not cut a Unicode surrogate pair.
       if (/[\uD800-\uDBFF]/u.test(source[end - 1] ?? '')) end--;
     }
     const excerpt = source.slice(offset, end).trim();
     if (excerpt.length >= 40) pieces.push(excerpt);
+    else if (preferSections && excerpt && offset > 0) {
+      const tail = source.slice(Math.max(0, end - 1200), end).trim();
+      if (tail.length >= 40) pieces.push(tail);
+    }
     offset = end;
   }
   const batches: StudySourceChunk[][] = [];

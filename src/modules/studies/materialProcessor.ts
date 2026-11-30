@@ -15,9 +15,9 @@ export interface MaterialProcessingState {
   /** AI-authored lessons tied to their original excerpt. Optional: no IndexedDB migration. */
   aiLessons?: Array<{ id: string; title: string; explanation: string; example: string; check: string; answer: string; sourceExcerpt: string; createdAt: string }>;
   /** Optional validated response awaiting local persistence. Revalidated against the source on resume. */
-  pendingStudyPack?: { version: 1; id: string; payload: unknown; batch?: { start: number; index: number; total: number; order?: 'spread' }; generation?: StudyGeneration };
+  pendingStudyPack?: { version: 1; id: string; payload: unknown; batch?: { start: number; index: number; total: number; order?: 'spread' | 'sections'; focused?: boolean }; generation?: StudyGeneration };
   /** Batches consulted, not a claim that all concepts were learned or generated. */
-  aiCoverage?: { version: 1; start: number; next: number; total: number; order?: 'spread' };
+  aiCoverage?: { version: 1; start: number; next: number; total: number; order?: 'spread' | 'sections' };
   aiPlan?: StudyPlan;
   generated?: ReturnType<typeof validateMaterialResources>;
 }

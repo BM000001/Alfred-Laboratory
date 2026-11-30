@@ -1,4 +1,5 @@
 import { studyQuestionRepository } from '../../storage/repositories';
+import { similarStudyContent, studyTextKey } from './studyContentSimilarity';
 import type { ValidatedAIStudyQuestion } from './studyRemoteQuestions';
 
 type SaveAIQuestions = {
@@ -32,7 +33,7 @@ export async function saveValidatedAIStudyQuestions({
 }: SaveAIQuestions): Promise<number> {
   if (!fileId || !disciplineId || !topicId || !sourceText) throw new Error('Origem de estudo incompleta.');
   const existing = await studyQuestionRepository.getAll();
-  const keys = new Set(existing.filter(q => q.disciplineId === disciplineId && q.topicId === topicId).map(q => key(q.prompt)));
+  const related = existing.filter(q => q.disciplineId === disciplineId && q.topicId === topicId);
   const ids = new Set(existing.map(q => q.id));
   let count = 0;
   for (const question of questions) {
@@ -40,11 +41,13 @@ export async function saveValidatedAIStudyQuestions({
     if (!sourceText.includes(question.sourceExcerpt) ||
         question.correctOptionIndex < 0 || question.correctOptionIndex >= question.options.length ||
         !key(question.sourceExcerpt).includes(key(question.options[question.correctOptionIndex]))) continue;
-    const promptKey = key(question.prompt);
-    if (keys.has(promptKey)) continue;
+    const answer = question.options[question.correctOptionIndex];
+    if (related.some(item => key(item.prompt) === key(question.prompt) ||
+      (studyTextKey(item.options[item.correctOptionIndex] ?? '') === studyTextKey(answer) &&
+       similarStudyContent(item.prompt, question.prompt)))) continue;
     const id = 'ai:' + fileId + ':' + stableFingerprint(question.prompt + ':' + question.sourceExcerpt);
     if (ids.has(id)) continue;
-    await studyQuestionRepository.save({
+    const storedQuestion = {
       ...question,
       id,
       disciplineId,
@@ -52,8 +55,9 @@ export async function saveValidatedAIStudyQuestions({
       sourceFileId: fileId,
       sourceFileName: fileName,
       createdAt: new Date().toISOString(),
-    });
-    keys.add(promptKey);
+    };
+    await studyQuestionRepository.save(storedQuestion);
+    related.push(storedQuestion);
     ids.add(id);
     count++;
     onSaved?.(count);

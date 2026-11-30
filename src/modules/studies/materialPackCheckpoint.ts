@@ -11,8 +11,9 @@ type PendingPack = NonNullable<State['pendingStudyPack']>;
 type Batch = NonNullable<PendingPack['batch']>;
 type Source = { fileId: string; disciplineId: string; topicId: string; sourceText: string };
 function batchPosition(batch:Batch) {
+  if (batch.focused) return batch.index;
   const position=(batch.start+batch.index)%batch.total;
-  return batch.order==='spread'?spreadBatchOrder(batch.total)[position]:position;
+  return batch.order ?spreadBatchOrder(batch.total)[position]:position;
 }
 type Mutation = { write?: PendingPack; remove?: string; advance?: Batch; plan?: StudyPlan };
 
@@ -58,18 +59,18 @@ export async function prepareMaterialPack(source: Source, request: Parameters<ty
       source.sourceText !== request.sourceText) throw new Error('Origem, consentimento ou material inválido.');
   if (plan && !validStudyPlan(plan)) throw new Error('Defina metas válidas de estudo.');
   let state = await checkpoint(source);
-  const batches = studySourceBatches(source.sourceText);
-  if (!batches.length) throw new Error('Material insuficiente para gerar conteúdos com IA.');
   const pending = state.pendingStudyPack;
+  const order = state.aiCoverage ? state.aiCoverage.order
+    : pending?.batch ? pending.batch.order : (plan ?? state.aiPlan) ? 'sections' as const : undefined;
+  const batches = studySourceBatches(source.sourceText, order === 'sections');
+  if (!batches.length) throw new Error('Material insuficiente para gerar conteúdos com IA.');
   if (pending?.version === 1) {
     try {
       const batch = pending.batch;
       const chunks = batch && batch.total === batches.length && batch.index >= 0
         ? batches[batchPosition(batch)] : batch ? [] : selectAIStudyChunks(source.sourceText);
       const pack = validateAIStudyPack(pending.payload, chunks, pending.generation);
-      if (pack.lessons.length || pack.questions.length || pack.flashcards.length) {
-        return {pack, finish: () => checkpoint(source, {remove:pending.id, advance:batch})};
-      }
+      if (chunks.length) return {pack, finish: () => checkpoint(source, {remove:pending.id, advance:batch?.focused ? undefined : batch})};
     } catch { /* Invalid saved response can be replaced by a fresh request. */ }
     state = await checkpoint(source, {remove:pending.id});
   }
@@ -92,8 +93,13 @@ export async function prepareMaterialPack(source: Source, request: Parameters<ty
     if (legacy) start = 1;
   }
   if (index >= batches.length && !activePlan) throw new Error('Todos os lotes de texto foram consultados. Os conteúdos anteriores permanecem salvos.');
-  const order = saved ? saved.order : activePlan ? 'spread' as const : undefined;
   const batch:Batch = {start,index,total:batches.length,...(order?{order}:{})};
+  if (activePlan?.scope === 'batch') {
+    const selected = (activePlan.batch ?? 0) - 1;
+    if (!batches[selected]) throw new Error('Escolha um lote existente do material.');
+    batch.index = selected;
+    batch.focused = true;
+  }
   const chunks = batches[batchPosition(batch)];
   let id: string | undefined;
   const pack = await requestAIStudyPack({...request, chunks, ...(generation?{generation}:{}), onValidatedPayload: async payload => {
@@ -101,5 +107,5 @@ export async function prepareMaterialPack(source: Source, request: Parameters<ty
     id = crypto.randomUUID();
     await checkpoint(source, {write:{version:1, id, payload, batch, ...(generation?{generation}:{})}});
   }});
-  return {pack, finish: () => checkpoint(source, {remove:id,advance:batch})};
+  return {pack, finish: () => checkpoint(source, {remove:id,advance:batch?.focused ? undefined : batch})};
 }

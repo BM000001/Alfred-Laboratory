@@ -370,8 +370,13 @@ export function StudyMaterialImporter({ disciplineId, unit, onProcessed, uploadO
           <button className="text-action" type="button" key={sourceExcerpt} disabled={saving}
             onClick={() => void resume(file, topic, sourceExcerpt)}>Manter: {sourceExcerpt}</button>)}<button className="text-action" type="button" disabled={saving} onClick={() => void resume(file, topic, null)}>Continuar sem usar as definições em disputa</button></>
           : (file.processing?.status === 'awaiting-ai' || file.processing?.status === 'completed') ? <>
-            <p role="status">{file.processing?.status === 'completed' ? 'Conteúdo inicial disponível. Continue ampliando com outros trechos.' : 'Fonte analisada. Prepare aulas, questões e flashcards por etapas.'}</p>
+            <p role="status">{file.processing?.status === 'completed' ? 'Há atividades disponíveis. Confira as metas e a cobertura abaixo.' : 'Texto extraído. Prepare aulas, questões e flashcards por etapas.'}</p>
             {file.processing?.aiCoverage && <p role="status">Lotes consultados na primeira passagem: {Math.min(file.processing.aiCoverage.next,file.processing.aiCoverage.total)}/{file.processing.aiCoverage.total}. Isso não garante cobertura de todos os conceitos.</p>}
+            {inventory?.coverage && <details>
+              <summary>Material com atividades vinculadas · {inventory.coverage.withContent}/{inventory.coverage.total} lotes</summary>
+              {!!inventory.coverage.gaps.length && <><p>Lotes sem atividades vinculadas (até 12 exibidos)</p>
+                <ul>{inventory.coverage.gaps.map(gap => <li key={gap.batch}>Lote {gap.batch} · {gap.excerpt}…</li>)}</ul></>}
+            </details>}
             {aiAvailable ? <StudyGenerationSettings initial={file.processing.aiPlan} inventory={inventory} busy={saving} consent={aiConsent} pending={!!file.processing.pendingStudyPack}
               onGenerate={plan=>void retryAIPack(file,topic,plan)}/>
               : <p role="status">Geração remota indisponível nesta versão. Abra a prévia autenticada quando estiver publicada.</p>}
@@ -397,5 +402,5 @@ async function loadPending(disciplineId: string, unitId?: string, includeComplet
     const linkedIds = new Set(linked.map(({ file }) => file.id));
     for (const file of filesById.values()) if (!linkedIds.has(file.id)) linked.push({ file });
   }
-  return includeCompleted ? Promise.all(linked.map(async item=>({...item,inventory:item.file.processing?.topicId?await readStudyInventory(item.file.id,disciplineId,item.file.processing.topicId):undefined}))) : linked;
+  return includeCompleted ? Promise.all(linked.map(async item=>({...item,inventory:item.file.processing?.topicId?await readStudyInventory(item.file.id,disciplineId,item.file.processing.topicId,true):undefined}))) : linked;
 }

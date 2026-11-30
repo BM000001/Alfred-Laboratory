@@ -98,11 +98,10 @@ export async function requestAIStudyPack(args: {
     const questions = await requestAIStudyQuestions(args);
     return { questions, lessons: [], flashcards: [] };
   }
+  if (response.status === 400 && args.generation?.targets) throw new Error('O servidor recusou os parâmetros da geração. Confira a revisão da prévia e tente novamente.');
   if (!response.ok) throw new Error('A IA não conseguiu preparar as atividades. O original continua salvo.');
   const data: unknown = await response.json();
   const pack = validateAIStudyPack(data, chunks, args.generation);
-  if (pack.lessons.length || pack.questions.length || pack.flashcards.length) {
-    await args.onValidatedPayload?.(data);
-  }
+  await args.onValidatedPayload?.(data);
   return pack;
 }

@@ -75,3 +75,63 @@ it('preserves the personalized request and difficulty while resuming a saved res
   expect(stored?.processing?.aiCoverage?.next).toBe(1);
   expect(stored?.processing?.pendingStudyPack).toBeUndefined();
 });
+
+it('fills the initial targets across the source, resumes locally and keeps saved activities when expanding', async () => {
+  const { saveValidatedAIStudyPack } = await import('./studyAIStudyPackStore');
+  const { readStudyInventory } = await import('./studyGenerationPlan');
+  const text = Array.from({length: 95}, (_, index) =>
+    `Capítulo ${index}. O fato verificável ${index} é descrito nesta seção. `.repeat(7)).join('\n\n');
+  const source = {fileId: 'livro-inicial', disciplineId: 'hist', topicId: 'capitulos', sourceText: text};
+  await fileRepository.save({id:source.fileId,disciplineId:'hist',name:'livro.txt',blob:new Blob([text]),size:text.length,type:'text/plain',
+    createdAt:'',processing:{version:1,profile:'printed',status:'awaiting-ai',topicId:'capitulos',stage:'IA',
+      raw:{format:'txt',text,wordCount:1000,characterCount:text.length,extractedAt:''}}});
+  const consulted: string[] = [];
+  const fetcher = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+    const {chunks, generation: {targets}} = JSON.parse(String(init?.body));
+    consulted.push(chunks[0].text);
+    const at = (index: number) => {
+      const chunk = chunks[index % chunks.length] as {text: string; chunkId: string};
+      return { chunkId: chunk.chunkId, answer: chunk.text.slice(0, 32).trim(), number: consulted.length * 10 + index };
+    };
+    return Response.json({
+      questions: Array.from({length: targets.questions}, (_, i) => {
+        const {number, ...evidence} = at(i);
+        return {...evidence, question:`Questão ${number}?`, distractors:['Outra opção','Terceira opção'], explanation:'Conforme a fonte.'};
+      }),
+      lessons: Array.from({length: targets.lessons}, (_, i) => {
+        const {number, ...evidence} = at(i);
+        return {...evidence, title:`Aula ${number}`, explanation:`Conceito ${number} explicado.`, example:'Exemplo ilustrativo.', check:`Qual o fato ${number}?`};
+      }),
+      flashcards: Array.from({length: targets.flashcards}, (_, i) => {
+        const {number, answer, chunkId} = at(i);
+        return {chunkId, front:`Cartão ${number}?`, back:answer};
+      }),
+    });
+  });
+  const request = {configuredOrigin:'https://preview.example',currentOrigin:'https://preview.example',sourceText:text,
+    consent:true,signal:new AbortController().signal,fetcher};
+  const inventory = () => readStudyInventory(source.fileId,source.disciplineId,source.topicId,true);
+  const initial = DEFAULT_STUDY_PLAN;
+  async function saveNext(plan = initial) {
+    const {pack, finish} = await prepareMaterialPack(source, request, plan);
+    await saveValidatedAIStudyPack({...source, fileName:'livro.txt', pack, signal:request.signal});
+    await finish();
+  }
+  await prepareMaterialPack(source, request, initial);
+  await saveNext();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect((await fileRepository.getById(source.fileId))?.processing?.status).toBe('awaiting-ai');
+  for (let i = 1; i < 6 && (await inventory()).questions < 10; i++) await saveNext();
+  expect(await inventory()).toMatchObject({lessons:6,questions:10,flashcards:10,levels:{easy:4,medium:3,hard:3}});
+  expect(text.indexOf(consulted[1])).toBeGreaterThan(text.length / 2);
+  expect((await inventory()).coverage?.gaps.length).toBeGreaterThan(0);
+  const existing = (await fileRepository.getById(source.fileId))?.processing?.aiLessons;
+  await saveNext({...initial, lessons:7, objective:'deepen', depth:'detailed'});
+  const expanded = (await fileRepository.getById(source.fileId))?.processing?.aiLessons;
+  expect(expanded).toHaveLength(7);
+  expect(expanded?.slice(0, 6)).toEqual(existing);
+  const cursor = (await fileRepository.getById(source.fileId))?.processing?.aiCoverage;
+  await saveNext({...initial, lessons:8, scope:'batch', batch:2});
+  expect((await fileRepository.getById(source.fileId))?.processing?.aiCoverage).toEqual(cursor);
+  expect((await inventory()).lessons).toBe(8);
+});

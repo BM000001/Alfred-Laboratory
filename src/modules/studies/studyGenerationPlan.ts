@@ -1,28 +1,62 @@
 import { fileRepository, studyQuestionRepository, studyFlashcardRepository } from '../../storage/repositories';
+import { studySourceBatches } from './studySourceBatches';
 import type { StudyQuestionDifficulty } from './questionTypes';
 
 export type StudyCounts = { lessons:number; questions:number; flashcards:number };
-export type StudyPlan = StudyCounts & { difficulty: StudyQuestionDifficulty | 'mixed'; scope:'all' };
-export type StudyGeneration = { count: 1|2|3; difficulty:StudyQuestionDifficulty; goal:'recordar'|'comparar'|'aplicar'; kind:'conceitual'|'pratica'; targets?:StudyCounts };
+export const STUDY_OBJECTIVES = {
+  learn: 'Aprender do zero', review: 'Revisar conteúdo', exam: 'Preparar para prova',
+  deepen: 'Aprofundar conceitos', practice: 'Praticar exercícios', diagnose: 'Identificar dificuldades',
+} as const;
+export const STUDY_DEPTHS = { concise: 'Breve', standard: 'Padrão', detailed: 'Detalhada' } as const;
+type Pedagogy = { objective?: keyof typeof STUDY_OBJECTIVES; depth?: keyof typeof STUDY_DEPTHS };
+export type StudyPlan = StudyCounts & Pedagogy & { difficulty: StudyQuestionDifficulty | 'mixed'; scope:'all' | 'batch'; batch?: number };
+export type StudyGeneration = { count: 1|2|3; difficulty:StudyQuestionDifficulty; goal:'recordar'|'comparar'|'aplicar'; kind:'conceitual'|'pratica'; targets?:StudyCounts } & Pedagogy;
 export const DEFAULT_STUDY_PLAN: StudyPlan = {scope:'all',lessons:6,questions:10,flashcards:10,difficulty:'mixed'};
 export const PLAN_LIMITS = {lessons:30,questions:100,flashcards:100} as const;
 
 export function validStudyPlan(plan:StudyPlan): boolean {
-  return plan.scope==='all' && ['easy','medium','hard','mixed'].includes(plan.difficulty) &&
+  return (plan.scope === 'all' || (plan.scope === 'batch' && Number.isSafeInteger(plan.batch) && (plan.batch ?? 0) > 0)) && ['easy','medium','hard','mixed'].includes(plan.difficulty) &&
+    (plan.objective === undefined || Object.hasOwn(STUDY_OBJECTIVES, plan.objective)) &&
+    (plan.depth === undefined || Object.hasOwn(STUDY_DEPTHS, plan.depth)) &&
     (['lessons','questions','flashcards'] as const).every(k=>Number.isInteger(plan[k]) && plan[k]>=0 && plan[k]<=PLAN_LIMITS[k]) &&
     plan.lessons+plan.questions+plan.flashcards>0;
 }
 
-export type StudyInventory = StudyCounts & { levels:Record<StudyQuestionDifficulty,number> };
+export type StudyInventory = StudyCounts & {
+  levels: Record<StudyQuestionDifficulty, number>;
+  coverage?: { total: number; withContent: number; gaps: Array<{ batch: number; excerpt: string }> };
+};
 
-export async function readStudyInventory(fileId:string,disciplineId:string,topicId:string):Promise<StudyInventory> {
+export async function readStudyInventory(fileId:string,disciplineId:string,topicId:string, includeCoverage = false):Promise<StudyInventory> {
   const [file,questions,cards]=await Promise.all([fileRepository.getById(fileId),studyQuestionRepository.getAll(),studyFlashcardRepository.getAll()]);
   const matches=(item:{sourceFileId?:string;disciplineId:string;topicId?:string})=>
     item.sourceFileId===fileId && item.disciplineId===disciplineId && item.topicId===topicId;
-  const ownQuestions=questions.filter(matches);
-  return {lessons:file?.processing?.topicId===topicId && file.disciplineId===disciplineId ? file.processing.aiLessons?.length??0 : 0,
-    questions:ownQuestions.length,flashcards:cards.filter(matches).length,
-    levels:{easy:ownQuestions.filter(q=>q.difficulty==='easy').length,medium:ownQuestions.filter(q=>q.difficulty==='medium').length,hard:ownQuestions.filter(q=>q.difficulty==='hard').length}};
+  const ownQuestions = questions.filter(matches);
+  const ownCards = cards.filter(matches);
+  const state = file?.processing?.topicId === topicId && file.disciplineId === disciplineId ? file.processing : undefined;
+  const lessons = state?.aiLessons ?? [];
+  const inventory: StudyInventory = {
+    lessons: lessons.length, questions: ownQuestions.length, flashcards: ownCards.length,
+    levels: {
+      easy: ownQuestions.filter(q => q.difficulty === 'easy').length,
+      medium: ownQuestions.filter(q => q.difficulty === 'medium').length,
+      hard: ownQuestions.filter(q => q.difficulty === 'hard').length,
+    },
+  };
+  if (includeCoverage && state?.raw?.text) {
+    const preferSections = state.aiCoverage ? state.aiCoverage.order === 'sections'
+      : state.pendingStudyPack?.batch ? state.pendingStudyPack.batch.order === 'sections' : true;
+    const batches = studySourceBatches(state.raw.text, preferSections);
+    const evidence = new Set([...lessons, ...ownQuestions, ...ownCards].map(item => item.sourceExcerpt));
+    const gaps: NonNullable<StudyInventory['coverage']>['gaps'] = [];
+    let withContent = 0;
+    batches.forEach((batch, index) => {
+      if (batch.some(chunk => evidence.has(chunk.text))) withContent++;
+      else if (gaps.length < 12) gaps.push({batch: index + 1, excerpt: batch[0].text.slice(0, 100)});
+    });
+    inventory.coverage = { total: batches.length, withContent, gaps };
+  }
+  return inventory;
 }
 
 /** Targets are totals, not additional copies. Cap each request to the existing free preview contract. */
@@ -37,5 +71,5 @@ export function nextStudyGeneration(plan:StudyPlan, inventory:StudyInventory): S
   const remaining=(level:StudyQuestionDifficulty)=>Math.max(0,levelTargets[level]-inventory.levels[level]);
   const difficulty=plan.difficulty==='mixed'?levels.reduce((best,level)=>remaining(level)>remaining(best)?level:best,levels[0]):plan.difficulty;
   if(plan.difficulty==='mixed'&&targets.questions>0) targets.questions=Math.min(targets.questions,remaining(difficulty));
-  return {count:3,targets,difficulty,goal:difficulty==='easy'?'recordar':difficulty==='medium'?'comparar':'aplicar',kind:difficulty==='hard'?'pratica':'conceitual'};
+  return {count:3,targets,difficulty,...(plan.objective ? {objective:plan.objective} : {}),...(plan.depth ? {depth:plan.depth} : {}),goal:difficulty==='easy'?'recordar':difficulty==='medium'?'comparar':'aplicar',kind:difficulty==='hard'?'pratica':'conceitual'};
 }
