@@ -238,14 +238,14 @@ export function StudyMaterialImporter({ disciplineId, unit, onProcessed, uploadO
               for (const kind of ['lessons', 'questions', 'flashcards'] as const) {
                 const count = kind === 'lessons' ? saved.lessonsAdded : kind === 'questions'
                   ? saved.questionsAdded : saved.flashcardsAdded;
-                updatePreparation(index, kind, count > 0 ? 'completed' : 'unavailable',
+                updatePreparation(index, kind, count > 0 ? 'completed' : 'waiting',
                   undefined, count, pack[kind].length);
               }
               aiPrepared = (await fileRepository.getById(sourceId))?.processing?.status === 'completed';
-              updatePreparation(index, 'trail', aiPrepared ? 'completed' : 'unavailable');
+              updatePreparation(index, 'trail', aiPrepared ? 'completed' : 'waiting');
               aiResult = 'IA: ' + saved.lessonsAdded + ' aula(s), ' + saved.questionsAdded +
                 ' questão(ões) e ' + saved.flashcardsAdded + ' flashcard(s) novos, todos vinculados à fonte.';
-              if (!aiPrepared) aiResult += ' Parte do conteúdo ainda precisa de material mais completo ou novas solicitações à IA.';
+              if (!aiPrepared) aiResult += ' As metas iniciais continuam pendentes. Retome pelo próximo lote.';
             } catch (cause) {
               const message = cause instanceof Error ? cause.message : 'A IA não pôde preparar o conteúdo.';
               for (const kind of ['lessons', 'questions', 'flashcards'] as const) {
@@ -259,7 +259,7 @@ export function StudyMaterialImporter({ disciplineId, unit, onProcessed, uploadO
               updatePreparation(index, stage, 'unavailable');
             }
           }
-          const resourceMessage = awaitingAI ? 'Material analisado e preservado. ' + (aiPrepared ? 'Pacote preparado por IA. ' : 'Aulas e flashcards aguardam IA. ') +
+          const resourceMessage = awaitingAI ? 'Texto extraído e original preservado. ' +
             (aiResult || 'Questões aguardam uma prévia autenticada e autorização para envio de trechos.')
             : state.status === 'review' ? 'Há definições com sentidos opostos. Compare as fontes ou prossiga sem criar atividades sobre esse conceito.'
             : cardsAdded || questionsAdded ? `${cardsAdded} flashcard(s) e ${questionsAdded} questão(ões) gerados.`

@@ -1,4 +1,4 @@
-import { fileRepository, studyQuestionRepository, studyFlashcardRepository } from '../../storage/repositories';
+import { fileRepository, studyQuestionRepository, studyFlashcardRepository, studyQuizAttemptRepository } from '../../storage/repositories';
 import { studySourceBatches } from './studySourceBatches';
 import type { StudyQuestionDifficulty } from './questionTypes';
 
@@ -24,7 +24,7 @@ export function validStudyPlan(plan:StudyPlan): boolean {
 
 export type StudyInventory = StudyCounts & {
   levels: Record<StudyQuestionDifficulty, number>;
-  coverage?: { total: number; withContent: number; gaps: Array<{ batch: number; excerpt: string }> };
+  coverage?: { total: number; withContent: number; reviewBatch?: number; gaps: Array<{ batch: number; excerpt: string }> };
 };
 
 export async function readStudyInventory(fileId:string,disciplineId:string,topicId:string, includeCoverage = false):Promise<StudyInventory> {
@@ -54,7 +54,21 @@ export async function readStudyInventory(fileId:string,disciplineId:string,topic
       if (batch.some(chunk => evidence.has(chunk.text))) withContent++;
       else if (gaps.length < 12) gaps.push({batch: index + 1, excerpt: batch[0].text.slice(0, 100)});
     });
-    inventory.coverage = { total: batches.length, withContent, gaps };
+    const questionsById = new Map(ownQuestions.map(question => [question.id, question]));
+    const attempts = (await studyQuizAttemptRepository.getAll()).filter(attempt => attempt.disciplineId === disciplineId)
+      .sort((a, b) => b.completedAt.localeCompare(a.completedAt));
+    let reviewBatch: number | undefined;
+    for (const attempt of attempts) {
+      const missed = new Set(attempt.answers.flatMap(answer => {
+        if (answer.isCorrect || answer.selectedOptionIndex === null) return [];
+        const question = questionsById.get(answer.questionId) ?? answer.questionSnapshot;
+        return question?.sourceFileId === fileId && question.topicId === topicId && question.sourceExcerpt
+          ? [question.sourceExcerpt] : [];
+      }));
+      const index = batches.findIndex(batch => batch.some(chunk => missed.has(chunk.text)));
+      if (index >= 0) { reviewBatch = index + 1; break; }
+    }
+    inventory.coverage = { total: batches.length, withContent, gaps, reviewBatch };
   }
   return inventory;
 }

@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { expect, it, vi } from 'vitest';
-import { fileRepository } from '../../storage/repositories';
+import { fileRepository, studyQuestionRepository, studyQuizAttemptRepository } from '../../storage/repositories';
 import { prepareMaterialPack } from './materialPackCheckpoint';
 import { DEFAULT_STUDY_PLAN } from './studyGenerationPlan';
 
@@ -134,4 +134,11 @@ it('fills the initial targets across the source, resumes locally and keeps saved
   await saveNext({...initial, lessons:8, scope:'batch', batch:2});
   expect((await fileRepository.getById(source.fileId))?.processing?.aiCoverage).toEqual(cursor);
   expect((await inventory()).lessons).toBe(8);
+  const [originalQuestion] = (await studyQuestionRepository.getAll()).filter(question => question.sourceFileId === source.fileId);
+  const attempt = {id:'erro-preservado', disciplineId:source.disciplineId, startedAt:'2026-11-30T09:00:00Z',
+    completedAt:'2026-11-30T09:01:00Z', totalQuestions:1, correctAnswers:0,
+    answers:[{questionId:originalQuestion.id,selectedOptionIndex:1,isCorrect:false}]};
+  await studyQuizAttemptRepository.save(attempt);
+  expect((await inventory()).coverage?.reviewBatch).toBeGreaterThan(0);
+  expect(await studyQuizAttemptRepository.getById(attempt.id)).toEqual(attempt);
 });

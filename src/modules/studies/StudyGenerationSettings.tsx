@@ -7,6 +7,16 @@ export function StudyGenerationSettings({initial,inventory,busy,consent,pending,
 }){
   const [plan,setPlan]=useState<StudyPlan>(initial??DEFAULT_STUDY_PLAN);
   const reached=!!inventory&&(['lessons','questions','flashcards'] as const).every(key=>inventory[key]>=plan[key]);
+  function addToInventory(kind: 'lessons' | 'questions', objective: StudyPlan['objective'], batch?: number) {
+    if (!inventory || inventory[kind] >= PLAN_LIMITS[kind]) return;
+    const next: StudyPlan = {
+      lessons: inventory.lessons, questions: inventory.questions, flashcards: inventory.flashcards,
+      difficulty: plan.difficulty, objective, depth: objective === 'deepen' ? 'detailed' : plan.depth,
+      scope: batch ? 'batch' : 'all', batch, [kind]: inventory[kind] + 1,
+    };
+    setPlan(next);
+    onGenerate(next);
+  }
   return <fieldset disabled={busy} className="study-generation-settings">
     <legend>Preparação personalizada</legend>
     <p>Metas iniciais editáveis por material. Cada chamada consulta um lote e salva até dois itens de cada tipo. Continue em etapas, respeitando a cota gratuita.</p>
@@ -47,5 +57,20 @@ export function StudyGenerationSettings({initial,inventory,busy,consent,pending,
     {reached&&!pending&&<p role="status">Metas atingidas. Aumente as metas para criar mais conteúdo; seus itens existentes serão preservados.</p>}
     <button className="primary-action" type="button" disabled={!consent||!validStudyPlan(plan)||(!pending&&(reached || (plan.scope === 'batch' && (plan.batch ?? 0) > (inventory?.coverage?.total ?? Infinity))))}
       onClick={()=>onGenerate(plan)}>{pending?'Retomar geração salva':'Preparar próximo lote com IA'}</button>
+    {inventory && reached && !pending && <div>
+      <button className="text-action" type="button" disabled={!consent || inventory.lessons >= PLAN_LIMITS.lessons}
+        onClick={() => addToInventory('lessons', 'learn')}>Ampliar com mais uma aula</button>
+      {plan.scope === 'batch' && !!plan.batch && plan.batch <= (inventory.coverage?.total ?? 0) &&
+        <button className="text-action" type="button" disabled={!consent || inventory.lessons >= PLAN_LIMITS.lessons}
+          onClick={() => addToInventory('lessons', 'deepen', plan.batch)}>Aprofundar o lote selecionado</button>}
+      {!!inventory.coverage?.gaps.length &&
+        <button className="text-action" type="button" disabled={!consent || inventory.lessons >= PLAN_LIMITS.lessons}
+          onClick={() => addToInventory('lessons', 'learn', inventory.coverage?.gaps[0].batch)}>Complementar o primeiro lote pendente</button>}
+      <button className="text-action" type="button" disabled={!consent || inventory.questions >= PLAN_LIMITS.questions}
+        onClick={() => addToInventory('questions', 'practice')}>Praticar com uma nova questão</button>
+      {!!inventory.coverage?.reviewBatch &&
+        <button className="text-action" type="button" disabled={!consent || inventory.questions >= PLAN_LIMITS.questions}
+          onClick={() => addToInventory('questions', 'diagnose', inventory.coverage?.reviewBatch)}>Revisar um erro recente</button>}
+    </div>}
   </fieldset>;
 }

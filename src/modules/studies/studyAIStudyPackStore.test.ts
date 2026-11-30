@@ -40,6 +40,18 @@ describe('study pack persistence', () => {
     expect(file?.processing?.aiLessons?.[0]).toMatchObject({ title: 'HTTP', sourceExcerpt: source });
   });
 
+  it('keeps a near-duplicate with a distinct answer out of the duplicate check', async () => {
+    const excerpt = source + ' FTP é usado para transferir arquivos.';
+    const related = {...pack.questions[0], sourceExcerpt:excerpt, difficulty:'medium' as const};
+    const args = {fileId:'f',fileName:'aula.txt',disciplineId:'d',topicId:'t',sourceText:excerpt,signal:new AbortController().signal};
+    const result = await saveValidatedAIStudyPack({...args,pack:{lessons:[],flashcards:[],questions:[
+      {...related,prompt:'Qual protocolo transfere informações entre clientes e servidores web?'},
+      {...related,prompt:'Entre clientes e servidores web, qual protocolo transfere informações?'},
+      {...related,prompt:'Qual protocolo transfere arquivos entre clientes e servidores?',correctOptionIndex:1},
+    ]}});
+    expect(result.questionsAdded).toBe(2);
+  });
+
   it('recusa o pacote inteiro quando a unidade mudou antes da retomada', async () => {
     await expect(saveValidatedAIStudyPack({ fileId: 'f', fileName: 'aula.txt', disciplineId: 'd', topicId: 'outra',
       sourceText: source, pack, signal: new AbortController().signal })).rejects.toThrow('vínculo');
