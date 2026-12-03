@@ -1,0 +1,2 @@
+A busca binária procura um valor numa sequência ordenada. Ela compara o valor procurado com o elemento central e descarta a metade em que ele não pode estar. Se os elementos estiverem fora de ordem, esse descarte pode remover a resposta correta.
+Na lista 2, 4, 7, 9, 12, a primeira comparação da busca por 9 é com 7. Restam os índices 3 e 4, contando do zero. Usando o meio inferior, encontra-se 9 no índice 3. Cada comparação reduz o intervalo, e um intervalo vazio encerra uma busca sem sucesso.
