@@ -154,3 +154,26 @@ it('fills the initial targets across the source, resumes locally and keeps saved
   expect((await inventory()).coverage?.reviewBatch).toBeGreaterThan(0);
   expect(await studyQuizAttemptRepository.getById(attempt.id)).toEqual(attempt);
 });
+
+it('mantém o plano personalizado quando o aluno complementa um nível e retoma o lote após interrupção', async () => {
+  const text = 'A busca binária requer uma sequência ordenada para descartar metade dos valores.';
+  const source = {fileId: 'busca', disciplineId: 'computacao', topicId: 'algoritmos', sourceText: text};
+  const initial = {...DEFAULT_STUDY_PLAN, lessons: 8};
+  await fileRepository.save({id: source.fileId, disciplineId: source.disciplineId, name: 'busca.txt',
+    type: 'text/plain', size: text.length, blob: new Blob([text]), createdAt: '',
+    processing: {version: 1, profile: 'printed', status: 'awaiting-ai', topicId: source.topicId,
+      stage: 'IA', aiPlan: initial, raw: {format: 'txt', text, wordCount: 13, characterCount: text.length, extractedAt: ''}}});
+  const fetcher = vi.fn(async () => Response.json({questions: [{question: 'Qual a condição para a busca binária?',
+    answer: 'sequência ordenada', distractors: ['vetor vazio', 'ordem aleatória'], explanation: 'O descarte depende da ordem.',
+    chunkId: 'trecho-1'}], lessons: [], flashcards: []}));
+  const request = {configuredOrigin: 'https://preview.example', currentOrigin: 'https://preview.example',
+    consent: true, signal: new AbortController().signal, sourceText: text, fetcher};
+  const plan = {scope: 'all', targetPractice: true, difficulty: 'easy', questions: 10, lessons: 0, flashcards: 0} as const;
+  const started = await prepareMaterialPack(source, request, plan);
+  const resumed = await prepareMaterialPack(source, request, initial);
+  expect(resumed.pack).toEqual(started.pack);
+  expect(resumed.pack.questions[0].difficulty).toBe('easy');
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  await resumed.finish();
+  expect((await fileRepository.getById(source.fileId))?.processing?.aiPlan).toEqual(initial);
+});
