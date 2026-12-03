@@ -1,3 +1,4 @@
+import { studentRequestHeaders } from '../../storage/studentSession';
 import { useEffect, useState } from 'react';
 import { isSameOriginAIAvailable } from './studyRemoteQuestions';
 
@@ -12,7 +13,7 @@ export function PrivateStudiesSession({ build }: { build?: string }) {
       const controller = new AbortController();
       active = controller;
       try {
-        const response = await fetch('/api/studies/status', { method: 'POST', credentials: 'same-origin',
+        const response = await fetch('/api/studies/status', { method: 'POST', headers: studentRequestHeaders(), credentials: 'same-origin',
           cache: 'no-store', redirect: 'manual', signal: controller.signal });
         const message = response.ok && (await response.json()).available === true ? 'IA disponível'
           : response.type === 'opaqueredirect' || response.status === 401 ? 'Sessão expirada ou inválida'
@@ -31,8 +32,8 @@ export function PrivateStudiesSession({ build }: { build?: string }) {
   return <aside aria-label="Estado da prévia" style={{display:'flex', flexWrap:'wrap', alignItems:'center', gap:'.75rem'}}>
     <small>Versão {build?.split(' · ')[0] ?? 'local'}</small>
     <small role="status">{status}</small>
-    <a href="/cdn-cgi/access/logout" target="_blank" rel="noopener noreferrer">Renovar sessão</a>
+    <a href="/cdn-cgi/access/logout">Renovar sessão</a>
     <a href="/recover.html">Atualizar interface sem apagar materiais</a>
-    <small>Após sair, <a href="/" target="_blank" rel="noopener noreferrer">entre novamente na prévia</a> e retorne a esta aba.</small>
+
   </aside>;
 }

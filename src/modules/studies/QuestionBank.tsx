@@ -1,3 +1,4 @@
+import { studentStoragePrefix } from '../../storage/studentSession';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { studyQuestionRepository, studyQuizAttemptRepository } from '../../storage/repositories';
 import type { StudyTopic } from './types';
@@ -21,7 +22,7 @@ export function QuestionBank({ disciplineId, topics, unitId, refreshToken = 0, t
   const trail = trailMode && trailMode !== 'quick'
     ? { activity: trailMode, topicId: unitId, difficulty: trailDifficulty } : undefined;
   const requiredCount = trail && requiredTrailQuestions(trail.activity);
-  const draftKey = 'alfred:quiz-draft:v1:' + JSON.stringify([disciplineId, unitId ?? null]) + (trail ? ':graded:' + trail.activity + ':' + (trailDifficulty ?? 'all') : trailMode ? ':' + trailMode : '');
+  const draftKey = studentStoragePrefix() + 'alfred:quiz-draft:v1:' + JSON.stringify([disciplineId, unitId ?? null]) + (trail ? ':graded:' + trail.activity + ':' + (trailDifficulty ?? 'all') : trailMode ? ':' + trailMode : '');
   const [draftWarning, setDraftWarning] = useState(false);
   const [questions, setQuestions] = useState<StudyQuestion[]>([]);
   const [history, setHistory] = useState<StudyQuizAttempt[]>([]);

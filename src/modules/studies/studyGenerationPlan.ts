@@ -1,3 +1,4 @@
+import { requiredTrailQuestions } from './trailModel';
 import { fileRepository, studyQuestionRepository, studyFlashcardRepository, studyQuizAttemptRepository } from '../../storage/repositories';
 import { studySourceBatches } from './studySourceBatches';
 import type { StudyQuestionDifficulty } from './questionTypes';
@@ -9,13 +10,16 @@ export const STUDY_OBJECTIVES = {
 } as const;
 export const STUDY_DEPTHS = { concise: 'Breve', standard: 'Padrão', detailed: 'Detalhada' } as const;
 type Pedagogy = { objective?: keyof typeof STUDY_OBJECTIVES; depth?: keyof typeof STUDY_DEPTHS };
-export type StudyPlan = StudyCounts & Pedagogy & { difficulty: StudyQuestionDifficulty | 'mixed'; scope:'all' | 'batch'; batch?: number; alternativeLessonId?: string };
+export type StudyPlan = StudyCounts & Pedagogy & { difficulty: StudyQuestionDifficulty | 'mixed'; scope:'all' | 'batch'; batch?: number; alternativeLessonId?: string; targetPractice?: true };
 export type StudyGeneration = { count: 1|2|3; difficulty:StudyQuestionDifficulty; goal:'recordar'|'comparar'|'aplicar'; kind:'conceitual'|'pratica'; targets?:StudyCounts; variant?: 'alternative' } & Pedagogy;
 export const DEFAULT_STUDY_PLAN: StudyPlan = {scope:'all',lessons:6,questions:10,flashcards:10,difficulty:'mixed'};
 export const PLAN_LIMITS = {lessons:30,questions:100,flashcards:100} as const;
 
 export function validStudyPlan(plan:StudyPlan): boolean {
   return (plan.scope === 'all' || (plan.scope === 'batch' && Number.isSafeInteger(plan.batch) && (plan.batch ?? 0) > 0)) && ['easy','medium','hard','mixed'].includes(plan.difficulty) &&
+    (plan.targetPractice === undefined || (plan.targetPractice === true && plan.scope === 'all' &&
+      !plan.alternativeLessonId && plan.difficulty !== 'mixed' && plan.lessons === 0 && plan.flashcards === 0 &&
+      plan.questions === requiredTrailQuestions('quiz'))) &&
     (plan.alternativeLessonId === undefined || (plan.scope === 'all' && !!plan.alternativeLessonId)) &&
     (plan.objective === undefined || Object.hasOwn(STUDY_OBJECTIVES, plan.objective)) &&
     (plan.depth === undefined || Object.hasOwn(STUDY_DEPTHS, plan.depth)) &&
@@ -25,6 +29,7 @@ export function validStudyPlan(plan:StudyPlan): boolean {
 
 export type StudyInventory = StudyCounts & {
   levels: Record<StudyQuestionDifficulty, number>;
+  unitLevels?: Record<StudyQuestionDifficulty, number>;
   lessonsForAlternative?: Array<{ id: string; title: string }>;
   coverage?: { total: number; withContent: number; reviewBatch?: number; gaps: Array<{ batch: number; excerpt: string }> };
 };
@@ -39,12 +44,18 @@ export async function readStudyInventory(fileId:string,disciplineId:string,topic
   const lessons = state?.aiLessons ?? [];
   const inventory: StudyInventory = {
     lessons: lessons.length, questions: ownQuestions.length, flashcards: ownCards.length,
+    unitLevels: { easy: 0, medium: 0, hard: 0 },
     levels: {
       easy: ownQuestions.filter(q => q.difficulty === 'easy').length,
       medium: ownQuestions.filter(q => q.difficulty === 'medium').length,
       hard: ownQuestions.filter(q => q.difficulty === 'hard').length,
     },
   };
+  for (const question of questions) {
+    if (question.disciplineId === disciplineId && question.topicId === topicId && question.difficulty) {
+      inventory.unitLevels![question.difficulty]++;
+    }
+  }
   if (includeCoverage && state?.raw?.text) {
     inventory.lessonsForAlternative = lessons.filter(lesson => lesson.sourceExcerpt.length >= 40 && lesson.sourceExcerpt.length <= 1200)
       .map(({id,title}) => ({id,title}));
@@ -80,6 +91,12 @@ export async function readStudyInventory(fileId:string,disciplineId:string,topic
 /** Targets are totals, not additional copies. Cap each request to the existing free preview contract. */
 export function nextStudyGeneration(plan:StudyPlan, inventory:StudyInventory): StudyGeneration | undefined {
   if (!validStudyPlan(plan)) throw new Error('Defina metas válidas de estudo.');
+  if (plan.targetPractice && plan.difficulty !== 'mixed') {
+    const remaining = plan.questions - (inventory.unitLevels ?? inventory.levels)[plan.difficulty];
+    if (remaining <= 0) return;
+    return { count: 3, difficulty: plan.difficulty, objective: 'practice', goal: 'aplicar', kind: 'pratica',
+      targets: { lessons: 0, flashcards: 0, questions: Math.min(2, remaining) } };
+  }
   const targets={lessons:Math.min(2,Math.max(0,plan.lessons-inventory.lessons)),
     questions:Math.min(2,Math.max(0,plan.questions-inventory.questions)),
     flashcards:Math.min(2,Math.max(0,plan.flashcards-inventory.flashcards))};

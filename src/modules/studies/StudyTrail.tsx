@@ -279,6 +279,10 @@ export function StudyTrail({ discipline, topics, refreshToken, onManage, onMater
               {(load || node.availability !== 'available') && (
                 <p role="status">{load || labels[node.availability]}</p>
               )}
+              {active === 'targets' && node.availability === 'insufficient-content' && hasLinkedMaterial &&
+                <button type="button" onClick={() => onMaterials(topic?.id ?? '')}>
+                  Complementar questões do nível em Materiais
+                </button>}
               {active === 'library' && (
                 <>
                   <button className="text-action" onClick={() => hasLinkedMaterial ? onMaterials(topic?.id ?? '') : onAddMaterial(topic?.id ?? '')}>

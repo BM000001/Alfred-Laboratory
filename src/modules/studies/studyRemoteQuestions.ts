@@ -1,3 +1,4 @@
+import { studentRequestHeaders } from '../../storage/studentSession';
 /**
  * Private, same-origin Cloudflare Access adapter for the Studies AI experiment.
  *
@@ -113,7 +114,7 @@ export async function postPrivateStudyRequest(
       method: 'POST',
       credentials: 'same-origin',
       redirect: 'manual',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...studentRequestHeaders() },
       body: JSON.stringify({
         consent: true, chunks,
         generation,

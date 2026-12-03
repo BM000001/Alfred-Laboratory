@@ -1,3 +1,4 @@
+import { assertActiveStudentSession } from './studentSession';
 import { getAlfredDatabaseName } from './namespace';
 
 export const ALFRED_DATABASE_NAME = getAlfredDatabaseName(import.meta.env.BASE_URL);
@@ -24,6 +25,7 @@ export const STORE_NAMES = {
 
 export function openAlfredDatabase(factory: IDBFactory = indexedDB): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
+    assertActiveStudentSession();
     const request = factory.open(ALFRED_DATABASE_NAME, ALFRED_DATABASE_VERSION);
     request.onupgradeneeded = () => {
       const database = request.result;

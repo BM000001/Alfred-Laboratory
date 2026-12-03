@@ -36,3 +36,13 @@ CI da candidata: test-and-build 46389666409, WebKit 46389666392, pacote privado 
 ## Handoff
 
 Continuar em #94 sobre a candidata de #93. Executar docs/homologacao/avaliacao-interdisciplinar.md com uma conta convidada e material sintético. Promover somente após comprovar os critérios de privacidade, integridade, qualidade e homologação.
+
+### Continuação funcional da issue #94
+
+A candidata usa a sessão validada pelo Worker antes de abrir dados da prévia privada. O Worker reutiliza o JWT do Access e compara o subject com os convites configurados no servidor. O identificador de sessão devolvido ao aplicativo vincula novas chamadas ao mesmo estudante. O titular histórico só abre o banco e as preferências originais quando o servidor confirma o email do titular e o subject fixado em ACCESS_LEGACY_OWNER_SUB. Configurar esse vínculo antes do primeiro acesso do titular à candidata evita dividir seu trabalho entre dois bancos. Os subjects adicionais autorizados vêm de ACCESS_STUDENT_SUBJECTS. Uma política Access correspondente e testes com duas contas reais continuam necessários.
+
+O isolamento está implementado nas rotas normais do aplicativo. IndexedDB e localStorage continuam no mesmo domínio e perfil de navegador. Um usuário com acesso às ferramentas locais consegue inspecionar os bancos. Para uso por terceiros no mesmo perfil ainda faltam proteção dos registros em repouso e desbloqueio offline individual. A candidata exige rede ao reabrir a prévia privada. Os caches de shell e OCR contêm recursos do aplicativo e são compartilhados.
+
+Em Materiais, a complementação do Campo de Alvos conta as questões de todas as fontes da unidade por dificuldade. Cada ação autorizada pede até duas questões do nível escolhido e usa o mesmo fluxo de cota, deduplicação e checkpoint. Ao alcançar dez, a opção daquele nível desaparece. O plano inicial continua em 6/10/10.
+
+Reproduzir a regressão local em Chromium com o build privado de raiz e `python scripts/student-session-smoke.py`. O teste utiliza respostas de sessão sintéticas. A homologação da IA requer a prévia autenticada, os quatro materiais do corpus e consumo medido no serviço.
