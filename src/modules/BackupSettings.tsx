@@ -50,7 +50,8 @@ export function BackupSettings() {
   async function fetchRemote() {
     setBusy(true); setError(''); setPreview(null); setEncryptedRaw(null); setRemoteRevision('');
     try {
-      const remote = await downloadSnapshot();
+      const previous = remoteRevision && encryptedRaw ? {revision: remoteRevision, ciphertext: encryptedRaw} : undefined;
+      const remote = await downloadSnapshot(previous);
       if (!isEncryptedBackup(remote.ciphertext)) throw new Error('Cópia remota inválida.');
       setRemoteRevision(remote.revision);
       setEncryptedRaw(remote.ciphertext);
