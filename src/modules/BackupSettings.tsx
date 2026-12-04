@@ -161,7 +161,7 @@ export function BackupSettings() {
         <p>Guarde o identificador para a leitura offline: <code>{studentRequestHeaders()['X-Alfred-Student']}</code></p>
         <button type="button" disabled={busy || exportPassword.length < 12 || !exportPasswordConfirm}
           onClick={() => void exportEncryptedData('local')}>Salvar biblioteca criptografada neste dispositivo</button>
-        <p>A sincronização envia uma cópia criptografada por senha. Limite da prévia: 96 KiB por estudante.</p>
+        <p>A sincronização envia uma cópia criptografada por senha. Limite da prévia: 8 MiB por estudante.</p>
         <button type="button" disabled={busy || exportPassword.length < 12 || !exportPasswordConfirm}
           onClick={() => void exportEncryptedData('cloud')}>Sincronizar cópia criptografada</button>
         <button type="button" disabled={busy} onClick={() => void fetchRemote()}>Conferir cópia da nuvem</button>

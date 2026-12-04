@@ -11,7 +11,7 @@ async function exchange(body?: string) {
   const headers = studentRequestHeaders();
   if (!headers['X-Alfred-Student']) throw new Error('Entre na prévia privada para sincronizar.');
   if (body) {
-    if (new Blob([body]).size > 96 * 1024) throw new Error('A cópia excede os 96 KiB disponíveis nesta prévia. Exporte o arquivo local.');
+    if (new Blob([body]).size > 8 * 1024 * 1024) throw new Error('A cópia excede os 8 MiB disponíveis nesta prévia. Exporte o arquivo local.');
     headers['If-Match'] = localStorage.getItem(revisionKey()) ?? 'empty';
   }
   const response = await fetch(endpoint, {method:'POST', headers, body, credentials:'same-origin',
