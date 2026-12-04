@@ -1,0 +1,43 @@
+import { isEncryptedBackup } from './encryptedBackup';
+
+export type VaultCopy = { revision: string; encrypted: string };
+type Copies = { current: VaultCopy; previous?: VaultCopy };
+
+async function access<T>(id: string, mode: IDBTransactionMode,
+  operation: (record: Copies | undefined, store: IDBObjectStore) => T): Promise<T> {
+  if (!/^[a-f0-9]{64}$/.test(id)) throw new Error('Identificador da biblioteca inválido.');
+  const database = await new Promise<IDBDatabase>((resolve, reject) => {
+    const open = indexedDB.open('alfred-encrypted-libraries', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('copies');
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(open.error);
+  });
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const tx = database.transaction('copies', mode);
+      const store = tx.objectStore('copies');
+      const read = store.get(id);
+      let result: T;
+      read.onsuccess = () => {
+        try { result = operation(read.result, store); }
+        catch (error) { tx.abort(); reject(error); }
+      };
+      tx.oncomplete = () => resolve(result);
+      tx.onabort = () => reject(tx.error ?? new Error('A cópia anterior foi preservada.'));
+    });
+  } finally { database.close(); }
+}
+
+export function readVault(id: string, previous = false) {
+  return access(id, 'readonly', copies => previous ? copies?.previous : copies?.current);
+}
+
+export function writeVault(id: string, encrypted: string, expected?: string) {
+  if (!isEncryptedBackup(encrypted)) throw new Error('A biblioteca requer um arquivo criptografado.');
+  return access(id, 'readwrite', (copies, store) => {
+    if (copies?.current.revision !== expected) throw new Error('A biblioteca foi atualizada em outra aba. Tente novamente.');
+    const current = { revision: crypto.randomUUID(), encrypted };
+    store.put({current, previous: copies?.current}, id);
+    return current.revision;
+  });
+}

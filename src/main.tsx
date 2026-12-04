@@ -1,3 +1,4 @@
+import { openOfflineReader } from './modules/backup/offlineReader';
 import './styles/design.css';
 import './styles/interface.css';
 import { bindStudent, endStudentSession, type StudentSession } from './storage/studentSession';
@@ -46,7 +47,10 @@ async function openPrivateApp() {
       const retry = document.createElement('a');
       retry.href = location.href;
       retry.textContent = 'Entrar novamente';
-      root.append(retry);
+      const offline = document.createElement('a');
+      offline.href = '?leitura=offline';
+      offline.textContent = 'Abrir biblioteca offline';
+      root.append(retry, ' · ', offline);
     }
   }
   window.addEventListener('storage', event => {
@@ -76,7 +80,8 @@ async function openPrivateApp() {
   window.addEventListener('focus', verify);
   await verify();
 }
-if (privatePreview) void openPrivateApp();
+if (new URLSearchParams(location.search).get('leitura') === 'offline') openOfflineReader(root);
+else if (privatePreview) void openPrivateApp();
 else void import('./renderApp');
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {

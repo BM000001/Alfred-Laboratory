@@ -2,6 +2,10 @@ import { useState, type ChangeEvent } from 'react';
 import { createBackup, inspectBackup, restoreBackup } from './backup/backupService';
 import { decryptBackup, encryptBackup, isEncryptedBackup } from './backup/encryptedBackup';
 
+import { readVault, writeVault } from './backup/localVault';
+import { uploadSnapshot, downloadSnapshot, rememberRevision } from './backup/cloudSnapshot';
+import { studentRequestHeaders } from '../storage/studentSession';
+
 const MAX_BACKUP_BYTES = 100 * 1024 * 1024;
 
 function assertBackupSize(size: number) {
@@ -42,6 +46,18 @@ export function BackupSettings() {
   const [encryptedRaw, setEncryptedRaw] = useState<string | null>(null);
   const [encryptedPassword, setEncryptedPassword] = useState('');
 
+  const [remoteRevision, setRemoteRevision] = useState('');
+  async function fetchRemote() {
+    setBusy(true); setError(''); setPreview(null); setEncryptedRaw(null); setRemoteRevision('');
+    try {
+      const remote = await downloadSnapshot();
+      if (!isEncryptedBackup(remote.ciphertext)) throw new Error('Cópia remota inválida.');
+      setRemoteRevision(remote.revision);
+      setEncryptedRaw(remote.ciphertext);
+      setFeedback('Informe a senha para conferir a cópia deste estudante.');
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Falha de sincronização.'); }
+    finally { setBusy(false); }
+  }
   async function exportData() {
     setBusy(true); setError(''); setFeedback('');
     try {
@@ -52,7 +68,7 @@ export function BackupSettings() {
     finally { setBusy(false); }
   }
 
-  async function exportEncryptedData() {
+  async function exportEncryptedData(destination: 'file' | 'cloud' | 'local' = 'file') {
     setError(''); setFeedback('');
     if (exportPassword !== exportPasswordConfirm) {
       setError('As senhas não correspondem. Confira os dois campos.');
@@ -60,12 +76,18 @@ export function BackupSettings() {
     }
     setBusy(true);
     try {
+      const owner = studentRequestHeaders()['X-Alfred-Student'];
+      const prior = destination === 'local' ? await readVault(owner) : undefined;
       const json = await createBackup();
       const encrypted = await encryptBackup(json, exportPassword);
-      downloadJson(encrypted, `alfred-backup-criptografado-${new Date().toISOString().slice(0, 10)}.json`);
+      if (destination === 'local') {
+        if (await decryptBackup(encrypted, exportPassword) !== json) throw new Error('Falha na verificação da cópia.');
+        await writeVault(owner, encrypted, prior?.revision);
+      } else if (destination === 'cloud') await uploadSnapshot(encrypted);
+      else downloadJson(encrypted, `alfred-backup-criptografado-${new Date().toISOString().slice(0, 10)}.json`);
       setExportPassword('');
       setExportPasswordConfirm('');
-      setFeedback('Backup criptografado gerado. A senha não pode ser recuperada; guarde-a separadamente do arquivo.');
+      setFeedback(destination === 'local' ? 'Biblioteca protegida salva neste dispositivo.' : destination === 'cloud' ? 'Cópia criptografada sincronizada.' : 'Backup criptografado gerado. A senha não pode ser recuperada; guarde-a separadamente do arquivo.');
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Não foi possível criptografar o backup.'); }
     finally { setBusy(false); }
   }
@@ -73,6 +95,7 @@ export function BackupSettings() {
   async function selectBackup(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     setPreview(null); setEncryptedRaw(null); setEncryptedPassword(''); setError(''); setFeedback('');
+    setRemoteRevision('');
     if (!file) return;
     try {
       assertBackupSize(file.size);
@@ -109,6 +132,8 @@ export function BackupSettings() {
     setBusy(true); setError(''); setFeedback('');
     try {
       await restoreBackup(preview.payload);
+      if (remoteRevision) rememberRevision(remoteRevision);
+      setRemoteRevision('');
       setFeedback('Backup restaurado. Recarregue a página para atualizar todos os módulos.');
       setPreview(null);
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Não foi possível restaurar o backup.'); }
@@ -131,6 +156,16 @@ export function BackupSettings() {
       <label className="field-label" htmlFor="backup-export-password-confirm">Confirme a senha</label>
       <input id="backup-export-password-confirm" type="password" autoComplete="new-password" minLength={12} value={exportPasswordConfirm} onChange={(event) => setExportPasswordConfirm(event.target.value)} disabled={busy} />
       <button className="primary-action" type="button" disabled={busy || exportPassword.length < 12 || !exportPasswordConfirm} onClick={() => void exportEncryptedData()}>{busy ? 'Processando...' : 'Exportar backup criptografado'}</button>
+      <p><a href="?leitura=offline">Abrir arquivo criptografado para estudar offline</a></p>
+      {studentRequestHeaders()['X-Alfred-Student'] && <>
+        <p>Guarde o identificador para a leitura offline: <code>{studentRequestHeaders()['X-Alfred-Student']}</code></p>
+        <button type="button" disabled={busy || exportPassword.length < 12 || !exportPasswordConfirm}
+          onClick={() => void exportEncryptedData('local')}>Salvar biblioteca criptografada neste dispositivo</button>
+        <p>A sincronização envia uma cópia criptografada por senha. Limite da prévia: 96 KiB por estudante.</p>
+        <button type="button" disabled={busy || exportPassword.length < 12 || !exportPasswordConfirm}
+          onClick={() => void exportEncryptedData('cloud')}>Sincronizar cópia criptografada</button>
+        <button type="button" disabled={busy} onClick={() => void fetchRemote()}>Conferir cópia da nuvem</button>
+      </>}
     </article>
     <article className="entry-panel">
       <span className="card-label">RECUPERAÇÃO</span>
