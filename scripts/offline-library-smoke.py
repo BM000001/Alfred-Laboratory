@@ -21,7 +21,7 @@ with sync_playwright() as p:
       const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
       const material = await crypto.subtle.importKey('raw',pass,'PBKDF2',false,['deriveKey']);
       const key = await crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',iterations:310000,salt},material,{name:'AES-GCM',length:256},false,['encrypt']);
-      const data = {format:'alfred-local-backup',version:2,data:{files:[{name:'Meu texto',noteText:'material de teste'}]}};
+      const data = {format:'alfred-local-backup',version:2,data:{files:[{kind:'note',name:'Meu texto',noteText:'material de teste'}]}};
       const cipher = await crypto.subtle.encrypt({name:'AES-GCM',iv},key,en.encode(JSON.stringify(data)));
       const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)));
       return JSON.stringify({format:'alfred-encrypted-backup',version:1,kdf:'PBKDF2-SHA-256',iterations:310000,algorithm:'AES-GCM',salt:b64(salt),iv:b64(iv),ciphertext:b64(cipher)});
@@ -39,6 +39,26 @@ with sync_playwright() as p:
     page.get_by_text('Bloquear biblioteca').click()
     expect(page.get_by_text('material de teste')).to_have_count(0)
     assert page.evaluate('async () => (await indexedDB.databases()).length') == 0
+    page.evaluate("""async encrypted => {
+      const req = indexedDB.open('alfred-encrypted-libraries', 1);
+      req.onupgradeneeded = () => req.result.createObjectStore('copies');
+      const db = await new Promise(resolve => req.onsuccess = () => resolve(req.result));
+      const tx = db.transaction('copies','readwrite');
+      tx.objectStore('copies').put({current:{revision:crypto.randomUUID(),encrypted}},'a'.repeat(64));
+      await new Promise(resolve => tx.oncomplete = resolve); db.close();
+    }""", encoded)
+    def unlock_copy():
+        page.get_by_label('Ou identificador').fill('a' * 64)
+        page.get_by_label('Senha individual').fill('senha-local-de-teste')
+        page.get_by_text('Desbloquear para leitura').click()
+        page.get_by_text('Meu texto', exact=True).click()
+    unlock_copy()
+    page.get_by_label('Editar anotação').fill('Texto atualizado offline')
+    page.get_by_text('Salvar anotações criptografadas').click()
+    expect(page.get_by_role('status')).to_contain_text('Anotações salvas')
+    page.reload()
+    unlock_copy()
+    expect(page.get_by_label('Editar anotação')).to_have_value('Texto atualizado offline')
     browser.close()
 server.shutdown()
 print('PASS: leitura offline após recarga, senha incorreta, desbloqueio e bloqueio sem banco em claro.')

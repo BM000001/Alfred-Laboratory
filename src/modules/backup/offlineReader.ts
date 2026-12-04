@@ -1,6 +1,6 @@
-import { readVault } from './localVault';
-import { decryptBackup } from './encryptedBackup';
-import { decodeBase64 } from './backupBase64';
+import { readVault, writeVault } from './localVault';
+import { decryptBackup, encryptBackup } from './encryptedBackup';
+import { decodeBase64, encodeBase64 } from './backupBase64';
 import type { StoredFile } from '../files/types';
 
 type PortableFile = Omit<StoredFile, 'blob'> & {contentBase64:string};
@@ -31,7 +31,9 @@ export function openOfflineReader(root: HTMLElement) {
         if (file && file.size > 100 * 1024 * 1024) throw new Error('Selecione um backup de até 100 MiB.');
         const id = form.querySelector<HTMLInputElement>('[name=library]')!.value.trim();
         const previous = form.querySelector<HTMLInputElement>('[name=previous]')!.checked;
-        const raw = file ? await file.text() : (await readVault(id, previous))?.encrypted;
+        const copy = file ? undefined : await readVault(id, previous);
+        let revision = copy?.revision;
+        const raw = file ? await file.text() : copy?.encrypted;
         if (!raw) throw new Error('Cópia local indisponível. Selecione o arquivo exportado.');
         const data = JSON.parse(await decryptBackup(raw, password));
         if (data.format !== 'alfred-local-backup' || ![1,2].includes(data.version) || !Array.isArray(data.data?.files)) {
@@ -43,6 +45,7 @@ export function openOfflineReader(root: HTMLElement) {
         close.textContent = 'Bloquear biblioteca';
         close.onclick = locked;
         content.append(close);
+        const editors = new Map<PortableFile, HTMLTextAreaElement>();
         for (const item of data.data.files as PortableFile[]) {
           const details = document.createElement('details');
           const title = document.createElement('summary');
@@ -51,6 +54,13 @@ export function openOfflineReader(root: HTMLElement) {
           text.textContent = item.noteText ?? item.extraction?.text ?? item.processing?.raw?.text ??
             (/^text\/plain/.test(item.type) ? new TextDecoder().decode(decodeBase64(item.contentBase64)) : 'Sem texto extraído.');
           details.append(title, text);
+          if (copy && !previous && item.kind === 'note') {
+            const editor = document.createElement('textarea');
+            editor.setAttribute('aria-label', 'Editar anotação ' + item.name);
+            editor.value = item.noteText ?? '';
+            editors.set(item, editor);
+            text.replaceWith(editor);
+          }
           for (const lesson of item.processing?.aiLessons ?? []) {
             const heading = document.createElement('h2');
             heading.textContent = lesson.title;
@@ -61,6 +71,32 @@ export function openOfflineReader(root: HTMLElement) {
           content.append(details);
         }
         if (!data.data.files.length) content.append('Nenhum material neste backup.');
+        if (editors.size) {
+          const save = document.createElement('button');
+          const feedback = document.createElement('p');
+          feedback.setAttribute('role', 'status');
+          save.textContent = 'Salvar anotações criptografadas';
+          save.onclick = async () => {
+            save.disabled = true;
+            try {
+              for (const [note, editor] of editors) {
+                if (editor.value === note.noteText) continue;
+                const bytes = new TextEncoder().encode(editor.value);
+                note.noteText = editor.value;
+                note.contentBase64 = encodeBase64(bytes);
+                note.size = bytes.length;
+                note.updatedAt = new Date().toISOString();
+              }
+              const encrypted = await encryptBackup(JSON.stringify(data), password);
+              if (attempt !== epoch) return;
+              revision = await writeVault(id, encrypted, revision);
+              feedback.textContent = 'Anotações salvas na biblioteca protegida deste dispositivo.';
+            } catch (error) {
+              feedback.textContent = error instanceof Error ? error.message : 'Falha ao salvar as anotações.';
+            } finally { save.disabled = false; }
+          };
+          content.append(save, feedback);
+        }
         panel.replaceChildren(content);
       } catch (error) {
         if (epoch === attempt) status.textContent = error instanceof Error ? error.message : 'Falha ao abrir a biblioteca.';
