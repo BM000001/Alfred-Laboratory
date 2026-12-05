@@ -37,7 +37,18 @@ export function writeVault(id: string, encrypted: string, expected?: string) {
   return access(id, 'readwrite', (copies, store) => {
     if (copies?.current.revision !== expected) throw new Error('A biblioteca foi atualizada em outra aba. Tente novamente.');
     const current = { revision: crypto.randomUUID(), encrypted };
-    store.put({current, previous: copies?.current}, id);
+    const write = store.put({current, previous: copies?.current}, id);
+    write.onsuccess = () => {
+      const check = store.get(id);
+      check.onsuccess = () => {
+        const saved = check.result as Copies | undefined;
+        if (saved?.current?.revision !== current.revision || saved.current.encrypted !== encrypted ||
+            saved.previous?.revision !== copies?.current.revision ||
+            saved.previous?.encrypted !== copies?.current.encrypted) {
+          store.transaction.abort();
+        }
+      };
+    };
     return current.revision;
   });
 }
