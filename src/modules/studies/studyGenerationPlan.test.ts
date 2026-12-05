@@ -28,3 +28,14 @@ describe('personalized generation',()=>{
     for(let n=1;n<50;n++)expect([...spreadBatchOrder(n)].sort((a,b)=>a-b)).toEqual(Array.from({length:n},(_,i)=>i));
   });
 });
+
+it('completa apenas a dificuldade solicitada e usa o saldo de todas as fontes da unidade', () => {
+  const plan = { scope: 'all', targetPractice: true, difficulty: 'medium', lessons: 0, questions: 10, flashcards: 0 } as const;
+  const inventory = { lessons: 6, questions: 100, flashcards: 10, levels: { easy: 90, medium: 3, hard: 7 },
+    unitLevels: { easy: 92, medium: 7, hard: 8 } };
+  for (const remainingBatch of [2, 1]) {
+    expect(nextStudyGeneration(plan, inventory)?.targets).toEqual({ lessons: 0, questions: remainingBatch, flashcards: 0 });
+    inventory.unitLevels.medium += remainingBatch;
+  }
+  expect(nextStudyGeneration(plan, inventory)).toBeUndefined();
+});

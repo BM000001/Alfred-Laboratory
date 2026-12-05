@@ -31,6 +31,9 @@ export async function recoverInterface({location, navigator, caches, fetch, now 
 }
 
 if (typeof document !== 'undefined') {
+  document.querySelector('a[href="/cdn-cgi/access/logout"]')?.addEventListener('click', () => {
+    localStorage.setItem('alfred-private-logout', crypto.randomUUID());
+  });
   const button = document.getElementById('recover');
   const status = document.getElementById('status');
   button?.addEventListener('click', async () => {

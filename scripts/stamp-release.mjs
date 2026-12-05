@@ -1,11 +1,18 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 
-const [html, worker] = await Promise.all([
+const [entryHtml, worker] = await Promise.all([
   readFile('dist/index.html', 'utf8'),
   readFile('dist/sw.js', 'utf8'),
 ]);
+// Include the deferred application entry in the same offline installation as its bootstrap.
+const assets = await readdir('dist/assets');
+const entries = assets.filter(name => /^renderApp-[\w-]+\.js$/.test(name));
+if (entries.length !== 1) throw new Error('Entrada do aplicativo ausente ou ambígua.');
+const styles = assets.filter(name => /^renderApp-[\w-]+\.css$/.test(name))
+  .map(name => `<link rel="preload" as="style" href="./assets/${name}" />`).join('\n');
+const html = entryHtml.replace('</head>', `${styles}<link rel="modulepreload" href="./assets/${entries[0]}" />\n</head>`);
 const candidate = process.env.GITHUB_SHA ?? spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout?.trim();
 const revision = candidate && /^[a-f\d]{40}$/.test(candidate) ? candidate : null;
 if (process.env.GITHUB_SHA && !revision) throw new Error('Revisão inválida para a identificação do build.');

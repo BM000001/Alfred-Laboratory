@@ -114,3 +114,22 @@ test('contraste de texto, botões e controles atende os limites nos dois temas',
     }
   }
 });
+
+test('keeps private identity, API, materials and recovery requests outside both PWA caches', () => {
+  const scope = 'https://alfred-studies-iphone-preview.alfred-bm-laboratory.workers.dev/';
+  const listeners = new Map();
+  const navigator = { onLine: true };
+  vm.runInNewContext(worker, {
+    URL, self: { registration: { scope }, navigator, addEventListener: (name, listener) => listeners.set(name, listener) },
+  });
+  for (const onLine of [true, false]) {
+    navigator.onLine = onLine;
+    for (const path of ['api/studies/session', 'api/studies/prepare', 'api/materials/file.pdf',
+      'cdn-cgi/access/logout', 'recover.html', 'recover-interface.js', 'version.json']) {
+      for (const method of ['GET', 'POST']) {
+        listeners.get('fetch')({ request: { method, url: scope + path, mode: 'navigate' },
+          respondWith: () => assert.fail('unexpected cache path for ' + path) });
+      }
+    }
+  }
+});

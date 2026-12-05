@@ -80,7 +80,7 @@ export async function prepareMaterialPack(source: Source, request: Parameters<ty
     } catch { /* Invalid saved response can be replaced by a fresh request. */ }
     state = await checkpoint(source, {remove:pending.id});
   }
-  if (plan && !plan.alternativeLessonId) state = await checkpoint(source, {plan});
+  if (plan && !plan.alternativeLessonId && !plan.targetPractice) state = await checkpoint(source, {plan});
   const activePlan = plan ?? state.aiPlan;
   const generation = activePlan ? nextStudyGeneration(activePlan, await readStudyInventory(source.fileId,source.disciplineId,source.topicId)) : undefined;
   if (activePlan && !generation) throw new Error('Metas iniciais atingidas. Aumente as metas para ampliar o conteúdo.');

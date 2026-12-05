@@ -1,3 +1,4 @@
+import { requiredTrailQuestions, TRAIL_DIFFICULTIES } from './trailModel';
 import { useState } from 'react';
 import { DEFAULT_STUDY_PLAN, PLAN_LIMITS, STUDY_DEPTHS, STUDY_OBJECTIVES, validStudyPlan, type StudyPlan, type StudyInventory } from './studyGenerationPlan';
 
@@ -5,7 +6,7 @@ export function StudyGenerationSettings({initial,inventory,busy,consent,pending,
   initial?:StudyPlan; inventory?:StudyInventory; busy:boolean; consent:boolean; pending:boolean;
   onGenerate:(plan:StudyPlan)=>void;
 }){
-  const [plan,setPlan]=useState<StudyPlan>(initial??DEFAULT_STUDY_PLAN);
+  const [plan,setPlan]=useState<StudyPlan>(initial?.targetPractice ? DEFAULT_STUDY_PLAN : initial??DEFAULT_STUDY_PLAN);
   const [lessonId, setLessonId] = useState('');
   const reached=!!inventory&&(['lessons','questions','flashcards'] as const).every(key=>inventory[key]>=plan[key]);
   function addToInventory(kind: 'lessons' | 'questions', objective: StudyPlan['objective'], batch?: number) {
@@ -55,6 +56,14 @@ export function StudyGenerationSettings({initial,inventory,busy,consent,pending,
       </select>
     </label>
     {inventory&&<p>Questões atuais: {inventory.levels.easy} básicas · {inventory.levels.medium} intermediárias · {inventory.levels.hard} avançadas.</p>}
+    {inventory && !pending && TRAIL_DIFFICULTIES.map((difficulty, index) => {
+      const required = requiredTrailQuestions('quiz')!;
+      const count = (inventory.unitLevels ?? inventory.levels)[difficulty];
+      if (count >= required) return null;
+      return <button key={difficulty} type="button" disabled={!consent} onClick={() => onGenerate({
+        scope: 'all', targetPractice: true, difficulty, lessons: 0, flashcards: 0, questions: required,
+      })}>Complementar nível {index + 1} do Campo de Alvos · {count}/{required}</button>;
+    })}
     {reached&&!pending&&<p role="status">Metas atingidas. Aumente as metas para criar mais conteúdo; seus itens existentes serão preservados.</p>}
     <button className="primary-action" type="button" disabled={!consent||!validStudyPlan(plan)||(!pending&&(reached || (plan.scope === 'batch' && (plan.batch ?? 0) > (inventory?.coverage?.total ?? Infinity))))}
       onClick={()=>onGenerate(plan)}>{pending?'Retomar geração salva':'Preparar próximo lote com IA'}</button>
