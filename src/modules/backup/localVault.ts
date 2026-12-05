@@ -32,6 +32,14 @@ export function readVault(id: string, previous = false) {
   return access(id, 'readonly', copies => previous ? copies?.previous : copies?.current);
 }
 
+export async function recoverPreviousVault(id: string, expectedPrevious: string) {
+  const copies = await access(id, 'readonly', record => record);
+  if (!copies?.previous || copies.previous.revision !== expectedPrevious) {
+    throw new Error('A versão anterior mudou. Desbloqueie a biblioteca novamente.');
+  }
+  return writeVault(id, copies.previous.encrypted, copies.current.revision);
+}
+
 export function writeVault(id: string, encrypted: string, expected?: string) {
   if (!isEncryptedBackup(encrypted)) throw new Error('A biblioteca requer um arquivo criptografado.');
   return access(id, 'readwrite', (copies, store) => {

@@ -1,4 +1,4 @@
-import { readVault, writeVault } from './localVault';
+import { readVault, recoverPreviousVault, writeVault } from './localVault';
 import { decryptBackup, encryptBackup } from './encryptedBackup';
 import { decodeBase64, encodeBase64 } from './backupBase64';
 import type { StoredFile } from '../files/types';
@@ -45,6 +45,26 @@ export function openOfflineReader(root: HTMLElement) {
         close.textContent = 'Bloquear biblioteca';
         close.onclick = locked;
         content.append(close);
+        if (previous && copy) {
+          const restore = document.createElement('button');
+          const feedback = document.createElement('p');
+          feedback.setAttribute('role', 'status');
+          restore.textContent = 'Recuperar esta versão da biblioteca';
+          restore.onclick = async () => {
+            restore.disabled = true;
+            try {
+              await recoverPreviousVault(id, copy.revision);
+              if (attempt !== epoch) return;
+              locked();
+              panel.querySelector('[role=status]')!.textContent =
+                'Versão recuperada. Desbloqueie a biblioteca atual para editar. A versão substituída está disponível como cópia anterior.';
+            } catch (error) {
+              feedback.textContent = error instanceof Error ? error.message : 'Falha ao recuperar a biblioteca.';
+              restore.disabled = false;
+            }
+          };
+          content.append(restore, feedback);
+        }
         const editors = new Map<PortableFile, HTMLTextAreaElement>();
         for (const item of data.data.files as PortableFile[]) {
           const details = document.createElement('details');
