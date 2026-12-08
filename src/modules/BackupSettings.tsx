@@ -3,7 +3,7 @@ import { createBackup, inspectBackup, restoreBackup } from './backup/backupServi
 import { decryptBackup, encryptBackup, isEncryptedBackup } from './backup/encryptedBackup';
 
 import { readVault, writeVault } from './backup/localVault';
-import { uploadSnapshot, downloadSnapshot, rememberRevision } from './backup/cloudSnapshot';
+import { uploadSnapshot, downloadSnapshot, readExpectedRevision, rememberRevision } from './backup/cloudSnapshot';
 import { studentRequestHeaders } from '../storage/studentSession';
 
 const MAX_BACKUP_BYTES = 100 * 1024 * 1024;
@@ -69,6 +69,18 @@ export function BackupSettings() {
     finally { setBusy(false); }
   }
 
+  async function exportOfflineVault() {
+    setBusy(true); setError(''); setFeedback('');
+    try {
+      const owner = studentRequestHeaders()['X-Alfred-Student'];
+      const copy = await readVault(owner);
+      if (!copy) throw new Error('Nenhuma biblioteca offline salva neste dispositivo.');
+      downloadJson(copy.encrypted, `alfred-biblioteca-offline-${new Date().toISOString().slice(0, 10)}.json`);
+      setFeedback('Biblioteca offline criptografada exportada. Use a senha da biblioteca para abrir o arquivo.');
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Não foi possível exportar a biblioteca offline.'); }
+    finally { setBusy(false); }
+  }
+
   async function exportEncryptedData(destination: 'file' | 'cloud' | 'local' = 'file') {
     setError(''); setFeedback('');
     if (exportPassword !== exportPasswordConfirm) {
@@ -78,13 +90,15 @@ export function BackupSettings() {
     setBusy(true);
     try {
       const owner = studentRequestHeaders()['X-Alfred-Student'];
+      // Another tab can change the shared revision while the backup is created and encrypted.
+      const expectedRevision = destination === 'cloud' ? readExpectedRevision() : null;
       const prior = destination === 'local' ? await readVault(owner) : undefined;
       const json = await createBackup();
       const encrypted = await encryptBackup(json, exportPassword);
       if (destination === 'local') {
         if (await decryptBackup(encrypted, exportPassword) !== json) throw new Error('Falha na verificação da cópia.');
         await writeVault(owner, encrypted, prior?.revision);
-      } else if (destination === 'cloud') await uploadSnapshot(encrypted);
+      } else if (destination === 'cloud') await uploadSnapshot(encrypted, expectedRevision);
       else downloadJson(encrypted, `alfred-backup-criptografado-${new Date().toISOString().slice(0, 10)}.json`);
       setExportPassword('');
       setExportPasswordConfirm('');
@@ -128,7 +142,7 @@ export function BackupSettings() {
     if (!preview) return;
     const warning = preview.legacyStudyData
       ? 'Este backup antigo não inclui flashcards, questões, tentativas de simulados ou progresso de aprendizagem. Se a restauração remover vínculos dos registros de estudo preservados, ela será bloqueada. Exporte primeiro um backup atual.'
-      : 'As coleções incluídas no backup serão substituídas, inclusive flashcards, questões, tentativas e progresso de aprendizagem.';
+      : 'As coleções incluídas no backup serão substituídas, inclusive flashcards, questões, tentativas e progresso das aulas. O histórico das trilhas guiadas é combinado com o histórico local.';
     if (!window.confirm('Atenção: a restauração substituirá os dados cobertos pelo backup neste dispositivo. ' + warning + ' A operação não pode ser desfeita. Deseja continuar?')) return;
     setBusy(true); setError(''); setFeedback('');
     try {
@@ -162,6 +176,8 @@ export function BackupSettings() {
         <p>Guarde o identificador para a leitura offline: <code>{studentRequestHeaders()['X-Alfred-Student']}</code></p>
         <button type="button" disabled={busy || exportPassword.length < 12 || !exportPasswordConfirm}
           onClick={() => void exportEncryptedData('local')}>Salvar biblioteca criptografada neste dispositivo</button>
+        <p>O arquivo inclui as anotações já salvas na biblioteca offline.</p>
+        <button type="button" disabled={busy} onClick={() => void exportOfflineVault()}>Exportar biblioteca offline criptografada</button>
         <p>A sincronização envia uma cópia criptografada por senha. Limite da prévia: 8 MiB por estudante.</p>
         <button type="button" disabled={busy || exportPassword.length < 12 || !exportPasswordConfirm}
           onClick={() => void exportEncryptedData('cloud')}>Sincronizar cópia criptografada</button>

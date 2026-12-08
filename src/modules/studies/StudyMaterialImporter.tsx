@@ -55,7 +55,8 @@ export function StudyMaterialImporter({ disciplineId, unit, onProcessed, uploadO
   const [profile, setProfile] = useState<ProcessingProfile>('printed');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [aiConsent, setAIConsent] = useState(false);
+  const [consentedUploadBatch, setConsentedUploadBatch] = useState<File[] | null>(null);
+  const [consentedMaterial, setConsentedMaterial] = useState<PendingMaterial | null>(null);
   const [aiNotice, setAINotice] = useState('');
   const aiOrigin = import.meta.env.VITE_STUDIES_AI_ORIGIN;
   const aiAvailable = isSameOriginAIAvailable(aiOrigin, window.location.origin);
@@ -74,6 +75,10 @@ export function StudyMaterialImporter({ disciplineId, unit, onProcessed, uploadO
     cancelRef.current = true;
     processingController.current?.abort();
   }, []);
+
+  useEffect(() => {
+    if (uploadOpen === false) setConsentedUploadBatch(null);
+  }, [uploadOpen]);
 
   async function resume(file: StoredFile, topic?: StudyTopic, excerpt?: string | null) {
     if (saving) return;
@@ -97,8 +102,10 @@ export function StudyMaterialImporter({ disciplineId, unit, onProcessed, uploadO
     }
   }
 
-  async function retryAIPack(file: StoredFile, topic?: StudyTopic, plan:StudyPlan=DEFAULT_STUDY_PLAN) {
-    if (saving || !aiConsent || !aiAvailable) return;
+  async function retryAIPack(material: PendingMaterial, plan: StudyPlan) {
+    if (saving || processingController.current || !aiAvailable || consentedMaterial !== material) return;
+    const { file, topic } = material;
+    setConsentedMaterial(null);
     setSaving(true);
     setError('');
     setAINotice('Conectando à IA para preparar aulas, questões e flashcards…');
@@ -111,7 +118,7 @@ export function StudyMaterialImporter({ disciplineId, unit, onProcessed, uploadO
       if (!target || !source) throw new Error('Não foi possível recuperar o texto e a unidade de origem.');
       const { pack, finish } = await prepareMaterialPack({ fileId: file.id, disciplineId, topicId: target.id, sourceText: source }, {
         configuredOrigin: aiOrigin, currentOrigin: window.location.origin,
-        sourceText: source, consent: aiConsent, signal: controller.signal,
+        sourceText: source, consent: true, signal: controller.signal,
       }, plan);
       const saved = await saveValidatedAIStudyPack({
         fileId: file.id, fileName: file.name, disciplineId, topicId: target.id,
@@ -127,10 +134,10 @@ export function StudyMaterialImporter({ disciplineId, unit, onProcessed, uploadO
       setError(cause instanceof Error ? cause.message : 'Falha ao criar questões por IA.');
       setAINotice('');
     } finally {
-      processingController.current = null;
-      setSaving(false);
       try { setPending(await loadPending(disciplineId, unit?.id, aiAvailable)); }
       catch { setError('Não foi possível atualizar a lista de materiais pendentes.'); }
+      processingController.current = null;
+      setSaving(false);
     }
   }
 
@@ -150,6 +157,8 @@ export function StudyMaterialImporter({ disciplineId, unit, onProcessed, uploadO
 
   async function saveAndProcess() {
     if (!staged.length || saving || !disciplineId) return;
+    const batchConsent = aiAvailable && consentedUploadBatch === staged;
+    setConsentedUploadBatch(null);
     setSaving(true); setError(''); cancelRef.current = false;
     const queue = [...staged];
     const prepared: { index: number; file: File; sourceId: string; topic: StudyTopic }[] = [];
@@ -165,6 +174,7 @@ export function StudyMaterialImporter({ disciplineId, unit, onProcessed, uploadO
     const storedOriginals = new Set<File>();
     setStatuses(queue.map((file, index) => ({ name: file.name, status: 'processing', detail: 'Aguardando processamento do original.', preparation: createStudyPreparationState(file.name || `material-${index + 1}`) })));
     try {
+      onCloseUpload?.();
       const [existingTopics, savedFiles] = await Promise.all([study.listTopics(), fileRepository.getAll()]);
       for (const [index, file] of queue.entries()) {
         updateStatus(index, 'processing', 'Salvando original no dispositivo…');
@@ -220,14 +230,14 @@ export function StudyMaterialImporter({ disciplineId, unit, onProcessed, uploadO
           updatePreparation(index, 'analysis', 'completed');
           let aiResult = '';
           let aiPrepared = false;
-          if (awaitingAI && aiAvailable && aiConsent && state.raw?.text) {
+          if (awaitingAI && batchConsent && state.raw?.text && !controller.signal.aborted) {
             for (const stage of ['lessons', 'questions', 'flashcards'] as const) {
               updatePreparation(index, stage, 'running');
             }
             try {
               const { pack, finish } = await prepareMaterialPack({ fileId: sourceId, disciplineId, topicId: topic.id, sourceText: state.raw.text }, {
                 configuredOrigin: aiOrigin, currentOrigin: window.location.origin,
-                sourceText: state.raw.text, consent: aiConsent, signal: controller.signal,
+                sourceText: state.raw.text, consent: batchConsent, signal: controller.signal,
               }, state.aiPlan ?? DEFAULT_STUDY_PLAN);
               const saved = await saveValidatedAIStudyPack({
                 fileId: sourceId, fileName: file.name, disciplineId, topicId: topic.id,
@@ -318,24 +328,21 @@ export function StudyMaterialImporter({ disciplineId, unit, onProcessed, uploadO
         <button className="text-action" type="button" disabled={saving} aria-label={`Remover ${file.name}`} onClick={() => setStaged((current) => current.filter((item) => item !== file))}>Remover</button>
       </div>)}
       {aiAvailable && <label className="study-ai-consent">
-        <input type="checkbox" checked={aiConsent} disabled={saving} onChange={event => setAIConsent(event.target.checked)} />
-        Autorizo enviar até 3 trechos curtos por chamada à IA protegida para preparar o conteúdo inicial (6 aulas, 10 questões e 10 flashcards como metas editáveis).
+        <input type="checkbox" checked={consentedUploadBatch === staged} disabled={saving}
+          onChange={event => setConsentedUploadBatch(event.target.checked ? staged : null)} />
+        Autorizo enviar até 3 trechos curtos de cada arquivo deste lote à IA protegida ao salvar, para preparar o conteúdo inicial (6 aulas, 10 questões e 10 flashcards como metas editáveis).
       </label>}
-      <button className="primary-action" type="button" onClick={() => { onCloseUpload?.(); void saveAndProcess(); }} disabled={saving || !disciplineId}>{saving ? 'Salvando e processando…' : 'Salvar'}</button>
+      <button className="primary-action" type="button" onClick={() => void saveAndProcess()} disabled={saving || !disciplineId}>{saving ? 'Salvando e processando…' : 'Salvar'}</button>
     </div>}
   </div>;
   if (uploadOpen === false && !saving && !error && !statuses.length && !pending.length && !staged.length) return null;
 
   return <section className="study-material-importer" aria-label="Adicionar material de estudo">
     {uploadOpen === undefined ? uploadFields : uploadOpen && <EditDialog title="Adicionar material" onClose={() => {
-      setStaged([]); onCloseUpload?.();
+      setStaged([]); setConsentedUploadBatch(null); onCloseUpload?.();
     }}>{uploadFields}</EditDialog>}
     {error && <p className="module-error" role="alert">{error}</p>}
     {aiNotice && <p role="status" className="module-feedback">{aiNotice}</p>}
-    {uploadOpen === false && aiAvailable && pending.length > 0 && <label className="study-ai-consent">
-      <input type="checkbox" checked={aiConsent} disabled={saving} onChange={event => setAIConsent(event.target.checked)} />
-      Autorizo enviar trechos curtos deste material à IA protegida para preparar aulas, questões e flashcards.
-    </label>}
     {saving && <div className="study-material-progress" aria-live="polite">
       <strong>Análise dos materiais · {finishedCount} de {statuses.length} arquivo(s) processado(s)</strong>
       <progress value={finishedCount} max={statuses.length || 1} aria-label="Progresso real do processamento dos materiais" />
@@ -361,7 +368,9 @@ export function StudyMaterialImporter({ disciplineId, unit, onProcessed, uploadO
         </ul></details>}
       </article>)}
     </div>}
-    {pending.map(({ file, topic, inventory }) => {
+    {pending.map(material => {
+      const { file, topic, inventory } = material;
+      const hasConsent = consentedMaterial === material;
       const choices = file.processing?.status === 'review' && file.processing.corrected
         ? relevantAmbiguities(file.processing.corrected)[0] : undefined;
       return <article className="study-material-result" key={topic?.id ?? file.id}>
@@ -377,8 +386,15 @@ export function StudyMaterialImporter({ disciplineId, unit, onProcessed, uploadO
               {!!inventory.coverage.gaps.length && <><p>Lotes sem atividades vinculadas (até 12 exibidos)</p>
                 <ul>{inventory.coverage.gaps.map(gap => <li key={gap.batch}>Lote {gap.batch} · {gap.excerpt}…</li>)}</ul></>}
             </details>}
-            {aiAvailable ? <StudyGenerationSettings initial={file.processing.aiPlan} inventory={inventory} busy={saving} consent={aiConsent} pending={!!file.processing.pendingStudyPack}
-              onGenerate={plan=>void retryAIPack(file,topic,plan)}/>
+            {aiAvailable ? <>
+              <label className="study-ai-consent">
+                <input type="checkbox" checked={hasConsent} disabled={saving}
+                  onChange={event => setConsentedMaterial(event.target.checked ? material : null)} />
+                Autorizo enviar trechos curtos de {file.name} à IA protegida para a próxima ação de geração.
+              </label>
+              <StudyGenerationSettings initial={file.processing.aiPlan} inventory={inventory} busy={saving} consent={hasConsent} pending={!!file.processing.pendingStudyPack}
+                onGenerate={plan => void retryAIPack(material, plan)} />
+            </>
               : <p role="status">Geração remota indisponível nesta versão. Abra a prévia autenticada quando estiver publicada.</p>}
           </>
           : <button className="text-action" type="button" disabled={saving} onClick={() => void resume(file, topic)}>Retomar processamento</button>}
