@@ -6,5 +6,5 @@ const env = {...process.env, ALFRED_PAGES_BASE:'/Alfred-Laboratory/studies-app/'
 execFileSync('npm',['run','build:pages'],{env,stdio:'inherit'});
 const html = readFileSync('dist/index.html','utf8');
 if (!html.includes(env.ALFRED_PAGES_BASE + 'assets/')) throw new Error('Base inesperada.');
-const policy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+const policy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src 'self' data:; worker-src 'self' blob:; connect-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 writeFileSync('dist/index.html',html.replace('<head>', '<head>\n<meta http-equiv="Content-Security-Policy" content="'+policy+'">'));
