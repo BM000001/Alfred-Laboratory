@@ -109,3 +109,7 @@
   max-width: 100%;
   overflow-wrap: anywhere;
 }
+
+.curriculum-library input:is([type="range"], [type="radio"], [type="checkbox"]) {
+  accent-color: var(--accent);
+}

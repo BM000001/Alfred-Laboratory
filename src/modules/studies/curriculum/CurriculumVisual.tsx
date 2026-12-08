@@ -21,14 +21,20 @@ export function FunctionGraph({ graph }: { graph: NonNullable<CurriculumUnit['gr
   const maxY = Math.max(minY + 1, 0, ...graph.values);
   const y = graph.values[x];
   const valueFormat = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 4 });
-  const plotX = (value: number) => 29 + value * 264 / maxX;
-  const plotY = (value: number) => 141 - (value - minY) * 122 / (maxY - minY);
+  const plotX = (value: number) => 49 + value * 276 / maxX;
+  const plotY = (value: number) => 141 - (value - minY) * 112 / (maxY - minY);
+  const ticks = Array.from(new Set([minY, 0, maxY]));
+  const tickFormat = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 });
   return <figure className="curriculum-visual curriculum-graph">
     <figcaption>{graph.title}</figcaption>
-    <svg viewBox="0 0 320 174" role="img" aria-label={`Gráfico discreto. ${graph.xLabel}: ${x}. ${graph.yLabel}: ${valueFormat.format(y)}.`}>
-      <path d={`M23 ${plotY(0)} H301 M29 15 V147`} fill="none" stroke="currentColor" opacity=".6" />
-      <text x="27" y="163" fill="currentColor">0</text>
-      <text x="281" y="163" fill="currentColor">{maxX}</text>
+    <svg viewBox="0 0 352 174" role="img" aria-label={`Gráfico discreto. ${graph.xLabel}: ${x}. ${graph.yLabel}: ${valueFormat.format(y)}.`}>
+      <path d={`M43 ${plotY(0)} H332 M49 20 V147`} fill="none" stroke="currentColor" opacity=".6" />
+      <text x="46" y="163" fill="currentColor" fontSize="12">0</text>
+      <text x="325" y="163" fill="currentColor" fontSize="12" textAnchor="end">{maxX}</text>
+      {ticks.map(tick => <g key={tick}>
+        <line x1="45" x2="49" y1={plotY(tick)} y2={plotY(tick)} stroke="currentColor" />
+        <text x="41" y={plotY(tick) + 4} fill="currentColor" fontSize="11" textAnchor="end">{tickFormat.format(tick)}</text>
+      </g>)}
       <line x1={plotX(x)} x2={plotX(x)} y1={plotY(0)} y2={plotY(y)} stroke="currentColor" strokeDasharray="3 3" />
       {graph.values.map((output, input) => <circle key={input} cx={plotX(input)} cy={plotY(output)}
         r={x === input ? 5 : 1.7} fill="currentColor" />)}
