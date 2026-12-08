@@ -9,14 +9,17 @@ import type { StoredFile, StoredTextExtraction } from '../files/types';
 import type { FocusSession } from '../productivity/types';
 import type { AssistantMemory } from '../memory/types';
 import type { StudyLearningProgress } from '../studies/learningTypes';
+import { curriculumProgressPrefix, equalCurriculumProgress, isValidCurriculumProgress } from '../studies/curriculum/progressEvent';
 import type { StudyFlashcard } from '../studies/flashcardTypes';
 import type { StudyQuestion, StudyQuizAttempt } from '../studies/questionTypes';
 import { base64ByteLength, decodeBase64, encodeBase64 } from './backupBase64';
+import { portableStudyAI } from './portableStudyAI';
 
 const BACKUP_FORMAT = 'alfred-local-backup';
 // Version 2 includes the complete study state. Version 1 remains readable.
 const BACKUP_VERSION = 2;
 const CHECKPOINT_ERROR = 'O backup contém checkpoints de processamento inválidos ou incompatíveis.';
+const PENDING_AI_NOTICE = 'Pacote de IA pendente fora do backup. Após restaurar, solicite uma nova geração com IA.';
 const STUDY_BACKUP_KEYS = ['studyFlashcards', 'studyQuestions', 'studyQuizAttempts', 'studyLearningProgress'] as const;
 
 type BackupPayload = {
@@ -77,7 +80,7 @@ export async function createBackup(): Promise<string> {
       ...(file.disciplineId ? { disciplineId: file.disciplineId } : {}),
       ...(file.kind ? { kind: file.kind, noteText: file.noteText, updatedAt: file.updatedAt } : {}),
       ...(file.extraction ? { extraction: file.extraction } : {}),
-      ...(file.processing !== undefined ? { processing: portableProcessing(file.processing, file.id) } : {}),
+      ...(file.processing !== undefined ? { processing: portableProcessing(file.processing, file) } : {}),
       contentBase64: encodeBase64(new Uint8Array(await file.blob.arrayBuffer())),
     })));
     const payload: BackupPayload = {
@@ -150,6 +153,7 @@ function validateStudyData(data: Record<string, unknown>, version: 1 | 2): void 
   if (data.studyLearningProgress !== undefined) {
     assertStudyRows(data.studyLearningProgress, 'studyLearningProgress', (progress) =>
       hasId(progress.disciplineId) && hasId(progress.lessonId) && isValidDate(progress.completedAt)
+      && isValidCurriculumProgress(progress)
       && ['technical', 'football', 'sports', 'series', 'games', 'daily'].includes(String(progress.context)));
   }
 }
@@ -178,22 +182,22 @@ function isValidExtraction(value: unknown): value is StoredTextExtraction {
       && (page.confidence === undefined || page.confidence === null || isFiniteNumber(page.confidence)))));
 }
 
-// Persist evidence and explicit review decisions. Recalculate derived artifacts when resuming.
-function portableProcessing(value: unknown, fileId: string, legacy = false): MaterialProcessingState {
+// Persist evidence, saved lessons and review decisions. Recalculate derived artifacts when resuming.
+function portableProcessing(value: unknown, file: Pick<StoredFile, 'id' | 'disciplineId'>, legacy = false): MaterialProcessingState {
   if (!isRecord(value) || value.version !== 1 || typeof value.profile !== 'string'
     || !Object.hasOwn(PROCESSING_PROFILES, value.profile)
-    || typeof value.status !== 'string' || !['running', 'cancelled', 'failed', 'review', 'completed'].includes(value.status)
+    || typeof value.status !== 'string' || !['running', 'cancelled', 'failed', 'review', 'awaiting-ai', 'completed'].includes(value.status)
     || (value.topicId !== undefined && !hasId(value.topicId)) || typeof value.stage !== 'string' || (value.error !== undefined && typeof value.error !== 'string')
     || (value.skipDefinitionReview !== undefined && typeof value.skipDefinitionReview !== 'boolean')
     || (value.raw !== undefined && !isValidExtraction(value.raw))
     || (value.corrected !== undefined && (typeof value.corrected !== 'string' || !value.raw))
-    || ((value.status === 'review' || value.status === 'completed') && (value.corrected === undefined || !value.raw))) {
+    || (['review', 'awaiting-ai', 'completed'].includes(value.status) && (value.corrected === undefined || !value.raw))) {
     throw new Error(CHECKPOINT_ERROR);
   }
   const raw = value.raw as StoredTextExtraction | undefined;
   const corrections = value.corrections;
   if (corrections !== undefined && (!raw || typeof value.corrected !== 'string' || !Array.isArray(corrections)
-    || !corrections.every((item: unknown) => isRecord(item) && item.sourceFileId === fileId
+    || !corrections.every((item: unknown) => isRecord(item) && item.sourceFileId === file.id
       && typeof item.original === 'string' && typeof item.corrected === 'string' && typeof item.reason === 'string'
       && isFiniteNumber(item.confidence) && item.confidence >= 0 && item.confidence <= 100
       && isRecord(item.region) && isCount(item.region.start) && isCount(item.region.end)
@@ -201,16 +205,20 @@ function portableProcessing(value: unknown, fileId: string, legacy = false): Mat
     throw new Error(CHECKPOINT_ERROR);
   }
   const interrupted = value.status === 'running' || (legacy && value.status === 'completed');
+  const stage = interrupted ? 'Pronto para retomar processamento' : value.stage;
+  // A pending provider response is device-local. Retain the last finished batch only.
+  const pendingAI = value.pendingStudyPack !== undefined || value.stage.endsWith(PENDING_AI_NOTICE);
   return {
     version: 1, profile: value.profile as ProcessingProfile,
     status: interrupted ? 'cancelled' : value.status as MaterialProcessingState['status'],
-    stage: interrupted ? 'Pronto para retomar processamento' : value.stage,
+    stage: pendingAI && !stage.endsWith(PENDING_AI_NOTICE) ? `${stage} ${PENDING_AI_NOTICE}` : stage,
     ...(typeof value.topicId === 'string' ? { topicId: value.topicId } : {}),
     ...(typeof value.error === 'string' ? { error: value.error } : {}),
     ...(value.skipDefinitionReview === true ? { skipDefinitionReview: true } : {}),
     ...(raw ? { raw } : {}),
     ...(typeof value.corrected === 'string' ? { corrected: value.corrected } : {}),
     ...(corrections !== undefined ? { corrections: corrections as MaterialProcessingState['corrections'] } : {}),
+    ...portableStudyAI(value, file, raw?.text),
   };
 }
 
@@ -250,7 +258,9 @@ function validateBackupPayload(value: unknown): asserts value is BackupPayload {
       if (file[field] !== undefined && typeof file[field] !== 'string') throw new Error('Metadados de arquivo inválidos.');
     }
     if (file.kind !== undefined && file.kind !== 'note') throw new Error('Tipo de anotação inválido.');
-    if (file.processing !== undefined) portableProcessing(file.processing, file.id as string);
+    if (file.processing !== undefined) portableProcessing(file.processing, {
+      id: file.id as string, disciplineId: file.disciplineId as string | undefined,
+    });
     if (file.extraction !== undefined && !isValidExtraction(file.extraction)) {
       throw new Error('O backup contém uma extração de arquivo inválida.');
     }
@@ -327,6 +337,9 @@ function queueRestore(
   const studyReads = retained.map((key) => [key, transaction.objectStore(key).getAll()] as const);
   const targetReads = KEY_TARGETS.flatMap((key) =>
     retained.length && rows[key] !== undefined ? [[key, transaction.objectStore(key).getAllKeys()] as const] : []);
+  const progressStore = transaction.objectStore(STORE_NAMES.studyLearningProgress);
+  const incomingProgress = rows[STORE_NAMES.studyLearningProgress];
+  const curriculumReads = incomingProgress && progressStore.getAll(IDBKeyRange.bound(curriculumProgressPrefix, curriculumProgressPrefix + '\uffff'));
   // IndexedDB runs requests in enqueue order. The final cursor checks for local
   // checkpoints, then queues writes in its event callback while the transaction is active.
   const fileKeys: IDBValidKey[] = [];
@@ -338,13 +351,21 @@ function queueRestore(
       if (cursor) {
         const current = cursor.value as StoredFile;
         if (current.processing !== undefined) {
-          const local = portableProcessing(current.processing, current.id);
-          const replacement = incomingById.get(current.id)?.processing;
+          const local = portableProcessing(current.processing, current);
+          const incomingFile = incomingById.get(current.id);
+          const replacement = incomingFile?.processing;
           if (!replacement || local.profile !== replacement.profile || local.corrected !== replacement.corrected
             || (local.topicId !== undefined && local.topicId !== replacement.topicId)
             || JSON.stringify(local.raw) !== JSON.stringify(replacement.raw)
             || JSON.stringify(local.corrections) !== JSON.stringify(replacement.corrections)) {
             throw new Error('A restauração substituiria checkpoints locais. Preserve os materiais atuais em um backup antes de continuar.');
+          }
+          if (local.aiLessons?.length) {
+            const lessons = new Map(replacement.aiLessons?.map((lesson) => [lesson.id, JSON.stringify(lesson)]));
+            if (current.disciplineId !== incomingFile?.disciplineId || local.aiLessons.some((lesson) =>
+              lessons.get(lesson.id) !== JSON.stringify(lesson))) {
+              throw new Error('A restauração substituiria aulas de IA locais. Use um backup que preserve essas aulas e seus vínculos.');
+            }
           }
         }
         if (retained.length) fileKeys.push(cursor.primaryKey);
@@ -361,6 +382,20 @@ function queueRestore(
           removed[key] = new Set(before.filter((id) => !after.has(id)));
         }
         assertRetainedStudyLinks(Object.fromEntries(studyReads.map(([key, request]) => [key, request.result])), removed);
+      }
+      if (curriculumReads && incomingProgress) {
+        const byId = new Map(incomingProgress.map(item => [item.id, item]));
+        for (const current of curriculumReads.result as StudyLearningProgress[]) {
+          if (!current.curriculum || !isValidCurriculumProgress({ ...current })) {
+            throw new Error('O progresso local das trilhas precisa ser preservado antes da restauração.');
+          }
+          const replacement = byId.get(current.id);
+          if (replacement && !equalCurriculumProgress({ ...current }, { ...replacement })) {
+            throw new Error('A cópia contém um conflito no histórico das trilhas. Seus dados foram preservados.');
+          }
+          byId.set(current.id, current);
+        }
+        rows[STORE_NAMES.studyLearningProgress] = [...byId.values()];
       }
       for (const [name, entities] of Object.entries(rows)) {
         const store = transaction.objectStore(name);
@@ -379,7 +414,7 @@ export async function restoreBackup(payload: BackupPayload): Promise<void> {
   // leave a partially populated transaction or clear the user's existing records.
   const restoredFiles = payload.data.files.map((file) => {
     const { contentBase64, processing, ...metadata } = file;
-    return { ...metadata, ...(processing !== undefined ? { processing: portableProcessing(processing, file.id, payload.version === 1) } : {}), blob: new Blob([decodeBase64(contentBase64)], { type: file.type }) };
+    return { ...metadata, ...(processing !== undefined ? { processing: portableProcessing(processing, file, payload.version === 1) } : {}), blob: new Blob([decodeBase64(contentBase64)], { type: file.type }) };
   });
   const database = await openAlfredDatabase();
   try {

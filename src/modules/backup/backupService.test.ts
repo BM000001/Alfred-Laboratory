@@ -2,10 +2,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { decryptBackup, encryptBackup } from './encryptedBackup';
 import { createBackup, inspectBackup, restoreBackup } from './backupService';
-import { focusSessionRepository, memoryRepository, projectRepository, studyFlashcardRepository, studyQuestionRepository, studyQuizAttemptRepository } from '../../storage/repositories';
+import { fileRepository, focusSessionRepository, memoryRepository, projectRepository, studyFlashcardRepository, studyQuestionRepository, studyQuizAttemptRepository } from '../../storage/repositories';
 import { openAlfredDatabase, runStoreRequest, STORE_NAMES } from '../../storage/database';
+import type { StoredFile } from '../files/types';
 import type { AssistantMemory } from '../memory/types';
 import type { FocusSession } from '../productivity/types';
+import { prepareMaterialPack } from '../studies/materialPackCheckpoint';
+import { saveValidatedAIStudyPack } from '../studies/studyAIStudyPackStore';
 
 const validBackup = {
   format: 'alfred-local-backup',
@@ -511,6 +514,109 @@ describe('backupService', () => {
       expect(await file.blob.text()).toBe('a');
     } finally {
       await request(STORE_NAMES.files, 'readwrite', (store) => store.delete(documentFile.id));
+      await restoreBackup(original);
+    }
+  });
+
+  it('restaura aulas de IA, plano e último lote concluído de um backup criptografado', async () => {
+    const original = inspectBackup(await createBackup()).payload;
+    const sourceText = Array.from({ length: 12 }, (_, index) =>
+      `Capítulo ${index}. ${'HTTP permite transferir recursos entre clientes e servidores. '.repeat(9)}`).join('\n\n');
+    const source = { fileId: 'ai-backup-file', disciplineId: card.disciplineId, topicId: 'ai-backup-topic', sourceText };
+    const blob = new Blob([sourceText], { type: 'text/plain' });
+    const raw: StoredFile['extraction'] = {
+      format: 'txt', text: sourceText, characterCount: sourceText.length, wordCount: sourceText.split(/\s+/u).length,
+      extractedAt: validBackup.createdAt,
+    };
+    const file: StoredFile = {
+      id: source.fileId, disciplineId: source.disciplineId, name: 'HTTP.txt', type: blob.type, size: blob.size,
+      createdAt: validBackup.createdAt, blob, extraction: raw,
+      processing: { version: 1, profile: 'printed', status: 'awaiting-ai', stage: 'Aguardando IA',
+        topicId: source.topicId, raw, corrected: sourceText },
+    };
+    const plan = { scope: 'all', difficulty: 'medium', objective: 'review', depth: 'concise',
+      lessons: 3, questions: 0, flashcards: 0 } as const;
+    const fetcher = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => Response.json({
+      questions: [], flashcards: [], providerMetadata: 'campo não portátil',
+      lessons: [{ title: 'HTTP', explanation: 'HTTP é usado na Web.', example: 'Recurso de uma página.',
+        check: 'Qual protocolo?', answer: 'HTTP', chunkId: 'trecho-1' }],
+    }));
+    const generation = { configuredOrigin: 'https://preview.example', currentOrigin: 'https://preview.example',
+      consent: true, sourceText, fetcher, signal: new AbortController().signal };
+    try {
+      await restoreBackup({ ...original, data: { ...original.data,
+        disciplines: [{ id: source.disciplineId, name: 'Software', createdAt: validBackup.createdAt }],
+        studyTopics: [{ id: source.topicId, disciplineId: source.disciplineId, sourceFileId: source.fileId,
+          title: 'HTTP', status: 'pending', createdAt: validBackup.createdAt }],
+      } });
+      await fileRepository.save(file);
+      expect(inspectBackup(await createBackup()).payload.data.files).toContainEqual(expect.objectContaining({
+        id: file.id, processing: file.processing,
+      }));
+      const first = await prepareMaterialPack(source, generation, plan);
+      expect((await saveValidatedAIStudyPack({ ...source, fileName: file.name, pack: first.pack,
+        signal: generation.signal })).lessonsAdded).toBe(1);
+      await first.finish();
+      await prepareMaterialPack(source, generation, plan); // Interrupted before saving the second pack.
+      const stored = (await fileRepository.getById(file.id))!.processing!;
+      expect(stored.pendingStudyPack).toBeDefined();
+      expect(stored.aiCoverage?.next).toBe(1);
+
+      const password = 'senha-sintetica-123';
+      const decrypted = await decryptBackup(await encryptBackup(await createBackup(), password), password);
+      const exported = inspectBackup(decrypted).payload;
+      const checkpoint = exported.data.files.find(({ id }) => id === file.id)!.processing!;
+      expect(checkpoint).toMatchObject({ status: 'awaiting-ai', raw, corrected: sourceText, aiLessons: stored.aiLessons,
+        aiPlan: plan, aiCoverage: stored.aiCoverage, stage: expect.stringContaining('Pacote de IA pendente fora do backup') });
+      expect(checkpoint).not.toHaveProperty('pendingStudyPack');
+      expect(decrypted).not.toContain('providerMetadata');
+
+      await restoreBackup(exported); // The local lesson and its original source are accepted by the guard.
+      await fileRepository.delete(file.id);
+      await restoreBackup(exported);
+      const restored = await fileRepository.getById(file.id);
+      expect(restored?.processing).toEqual(checkpoint);
+      expect(await restored?.blob.text()).toBe(sourceText);
+      expect(inspectBackup(await createBackup()).payload.data.files).toEqual(exported.data.files);
+      await prepareMaterialPack(source, generation, plan);
+      expect(fetcher).toHaveBeenCalledTimes(3);
+      expect(fetcher.mock.calls[2][1]?.body).toBe(fetcher.mock.calls[1][1]?.body);
+
+      const [lesson] = checkpoint.aiLessons!;
+      const backupWith = (processing: unknown) => ({ ...exported, data: { ...exported.data,
+        files: exported.data.files.map((item) => item.id === file.id ? { ...item, processing } : item),
+      } });
+      const transaction = vi.spyOn(IDBDatabase.prototype, 'transaction');
+      try {
+        for (const processing of [
+          { ...checkpoint, aiLessons: [lesson, lesson] },
+          { ...checkpoint, aiLessons: [{ ...lesson, id: lesson.id.replace(file.id, 'outro-arquivo') }] },
+          { ...checkpoint, aiLessons: [{ ...lesson, id: lesson.id.slice(0, -8) + '00000000' }] },
+          { ...checkpoint, aiLessons: [{ ...lesson, explanation: 'x'.repeat(1801) }] },
+          { ...checkpoint, aiLessons: [{ ...lesson, answer: 'fora do trecho' }] },
+          { ...checkpoint, raw: { ...raw, text: 'Outro texto' } },
+          { ...checkpoint, aiPlan: { ...plan, lessons: 999 } },
+          { ...checkpoint, aiCoverage: { ...checkpoint.aiCoverage, start: -1 } },
+          { ...checkpoint, aiCoverage: { ...checkpoint.aiCoverage, total: 999 } },
+        ]) {
+          const invalid = backupWith(processing);
+          expect(() => inspectBackup(JSON.stringify(invalid))).toThrow(/checkpoints/);
+          await expect(restoreBackup(invalid as typeof exported)).rejects.toThrow(/checkpoints/);
+        }
+        expect(transaction).not.toHaveBeenCalled();
+      } finally { transaction.mockRestore(); }
+
+      const clear = vi.spyOn(IDBObjectStore.prototype, 'clear');
+      try {
+        for (const aiLessons of [undefined, [], [{ ...lesson, explanation: 'Outra explicação.' }]]) {
+          const incoming = inspectBackup(JSON.stringify(backupWith({ ...checkpoint, aiLessons }))).payload;
+          await expect(restoreBackup(incoming)).rejects.toThrow(/aulas de IA locais/);
+        }
+        expect(clear).not.toHaveBeenCalled();
+      } finally { clear.mockRestore(); }
+      expect((await fileRepository.getById(file.id))?.processing?.aiLessons).toEqual(stored.aiLessons);
+    } finally {
+      await fileRepository.delete(file.id);
       await restoreBackup(original);
     }
   });

@@ -1,0 +1,115 @@
+.curriculum-library {
+  max-width: 62rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.curriculum-catalog,
+.curriculum-navigation,
+.curriculum-runner,
+.curriculum-stage,
+.curriculum-project form,
+.curriculum-choice,
+.curriculum-visual {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .8rem;
+}
+
+.curriculum-catalog {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  list-style: none;
+  padding: 0;
+}
+
+.curriculum-catalog button {
+  height: 100%;
+  width: 100%;
+  text-align: start;
+}
+
+.curriculum-navigation,
+.curriculum-prerequisites,
+.curriculum-stages,
+.curriculum-timeline,
+.curriculum-review-actions {
+  margin-block: .5rem;
+}
+
+.curriculum-stages,
+.curriculum-timeline,
+.curriculum-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.curriculum-stages [aria-current="step"],
+.curriculum-timeline [aria-current="step"] {
+  text-decoration: underline;
+  text-underline-offset: .22em;
+  font-weight: 700;
+}
+
+.curriculum-timeline button {
+  min-height: 44px;
+}
+
+.curriculum-visual {
+  border-inline-start: 2px solid currentColor;
+  padding-inline-start: 1rem;
+  margin: 1rem 0;
+}
+
+.curriculum-visual > :is(h4, p, ol),
+.curriculum-stage > :is(h3, p) {
+  margin-block: 0;
+}
+
+.curriculum-graph svg,
+.curriculum-audio audio {
+  display: block;
+  width: 100%;
+  max-width: 26rem;
+}
+
+.curriculum-stage fieldset {
+  min-width: 0;
+  display: grid;
+  gap: .65rem;
+}
+
+.curriculum-stage fieldset label {
+  display: flex;
+  align-items: baseline;
+  gap: .65rem;
+  min-height: 44px;
+}
+
+.curriculum-stage label :is(input[type="range"], textarea) {
+  display: block;
+  max-width: 100%;
+  width: 100%;
+}
+
+.curriculum-library :is(a, button, input, select, summary, textarea):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.curriculum-library :is(button, input, select, textarea) {
+  max-width: 100%;
+}
+
+.curriculum-stage > *,
+.curriculum-runner > *,
+.curriculum-stage legend,
+.curriculum-stage fieldset label > span {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.curriculum-library input:is([type="range"], [type="radio"], [type="checkbox"]) {
+  accent-color: var(--accent);
+}

@@ -1,7 +1,7 @@
 import { Files } from './Files';
 import { Notes, NoteEditor } from './Notes';
 import { EditDialog } from '../components/EditDialog';
-import { useEffect, useLayoutEffect, useMemo, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useState, type FormEvent } from 'react';
 import type { Discipline, StudyTopic } from './studies/types';
 import { StudyTrail } from './studies/StudyTrail';
 import { displayStudyTitle } from './studies/displayStudyTitle';
@@ -13,6 +13,8 @@ import { StudyPerformance } from './studies/StudyPerformance';
 import { createStudyService } from './studies/studyService';
 import { summarizeStudyProgress } from './studies/studyRules';
 import { disciplineRepository, studyTopicRepository } from '../storage/repositories';
+
+const CurriculumLibrary = lazy(() => import('./studies/curriculum/CurriculumLibrary').then(module => ({ default: module.CurriculumLibrary })));
 
 const studies = createStudyService(disciplineRepository, studyTopicRepository);
 
@@ -28,6 +30,7 @@ export type StudyAction = { label: string; run: () => void };
 export type StudyStart = { disciplineId: string; unitId: string; view?: 'materiais' | 'aprender' | 'praticar' };
 export function Studies({ initialUnit, onActions, onDisciplineOpenChange }: { initialUnit?: StudyStart; onActions?: (actions: StudyAction[]) => void; onDisciplineOpenChange?: (open: boolean) => void } = {}) {
   const [studyView, setStudyView] = useState(initialUnit?.view ?? (initialUnit ? 'materiais' : 'conteudos'));
+  const [showCurricula, setShowCurricula] = useState(false);
   const [manage, setManage] = useState(false);
   const [practiceView, setPracticeView] = useState<typeof practiceViews[number][0]>('questions');
   const [showDisciplineForm, setShowDisciplineForm] = useState(false);
@@ -92,7 +95,7 @@ export function Studies({ initialUnit, onActions, onDisciplineOpenChange }: { in
 
   useLayoutEffect(() => {
     if (!onActions) return;
-    onActions(discipline ? [
+    onActions(showCurricula ? [] : discipline ? [
       { label: 'Nova unidade', run: () => { setFormError(''); setShowTopicForm(true); } },
       { label: 'Adicionar material', run: () => { setStudyView('materiais'); setShowUpload(true); } },
       { label: 'Criar nota vinculada', run: () => { setStudyView('notas'); setShowNote(true); } },
@@ -178,11 +181,19 @@ export function Studies({ initialUnit, onActions, onDisciplineOpenChange }: { in
 
   if (loading) return <p className="module-feedback">Carregando seus estudos...</p>;
 
+  if (showCurricula && !discipline) return <section className="studies-module"><Suspense fallback={<p role="status">Abrindo trilhas…</p>}>
+    <CurriculumLibrary onClose={() => {
+      setShowCurricula(false);
+      requestAnimationFrame(() => document.getElementById('open-study-curricula')?.focus());
+    }} />
+  </Suspense></section>;
+
   return <section className="studies-module">
     {error && <p className="module-error" role="alert">{error}</p>}
     {!discipline && <section className="study-index-heading" aria-labelledby="disciplines-title">
       <div className="section-heading">
         <h2 id="disciplines-title">Disciplinas</h2>
+        <button id="open-study-curricula" type="button" className="text-action" onClick={() => setShowCurricula(true)}>Trilhas guiadas</button>
 
       </div>
       {progress.total > 0 && <div className="study-overall">

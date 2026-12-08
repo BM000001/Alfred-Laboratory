@@ -1,3 +1,4 @@
+// @vitest-environment-options {"url":"https://studies-fixture.example"}
 import 'fake-indexeddb/auto';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,7 +18,11 @@ beforeEach(async () => {
   await disciplineRepository.save({ id: 'software', name: 'Engenharia de Software', createdAt: '2026-11-11T12:00:00.000Z' });
 });
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
 
 describe('StudyMaterialImporter', () => {
   it('stores and analyzes multiple originals without creating unverified local questions', async () => {
@@ -188,5 +193,139 @@ describe('StudyMaterialImporter', () => {
       await waitFor(() => expect(screen.queryByRole('button', { name: 'Interromper processamento' })).toBeNull());
     }
     expect(await list()).toHaveLength(2);
+  });
+});
+
+describe('StudyMaterialImporter consent with fixture auth (mocked fetch)', () => {
+  const fixtureOrigin = 'https://studies-fixture.example';
+  const firstSource = 'O primeiro material descreve como as classes encapsulam dados de um objeto.';
+  const secondSource = 'O segundo material descreve como as tabelas organizam dados de um banco.';
+  const laterSource = 'O material posterior descreve como as filas organizam tarefas de um sistema.';
+  const uploadConsentName = /de cada arquivo deste lote/;
+  const generateName = 'Preparar próximo lote com IA';
+
+  function fixtureAuth() {
+    vi.stubEnv('VITE_STUDIES_AI_ORIGIN', fixtureOrigin);
+    const request = vi.fn<typeof fetch>().mockImplementation(async () =>
+      Response.json({ lessons: [], questions: [], flashcards: [] }));
+    vi.stubGlobal('fetch', request);
+    return request;
+  }
+
+  function stage(...materials: [name: string, source: string][]) {
+    fireEvent.change(screen.getByLabelText('Adicionar arquivos'), { target: {
+      files: materials.map(([name, source]) => new File([source], name, { type: 'text/plain' })),
+    } });
+  }
+
+  async function saveStaged() {
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    const stop = screen.getByRole('button', { name: 'Interromper processamento' });
+    await waitFor(() => expect(stop).not.toBeInTheDocument(), { timeout: 4000 });
+  }
+
+  async function materialConsent(name: string) {
+    const checkbox = await screen.findByRole('checkbox', {
+      name: `Autorizo enviar trechos curtos de ${name} à IA protegida para a próxima ação de geração.`,
+    });
+    return { checkbox, row: within(checkbox.closest('article')!) };
+  }
+
+  function expectPrivateRequest(call: Parameters<typeof fetch>, source: string) {
+    const [url, options] = call;
+    expect(url).toBe(`${fixtureOrigin}/api/studies/prepare`);
+    expect(options).toMatchObject({ method: 'POST', credentials: 'same-origin', redirect: 'manual' });
+    expect(JSON.parse(String(options?.body))).toMatchObject({
+      consent: true, chunks: [{ text: source }],
+    });
+  }
+
+  it('replaces the material selection and consumes consent even when the private request fails', async () => {
+    const request = fixtureAuth();
+    request.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    render(<StudyMaterialImporter disciplineId="software" />);
+    stage(['primeiro.txt', firstSource], ['segundo.txt', secondSource]);
+    await saveStaged();
+
+    const first = await materialConsent('primeiro.txt');
+    const second = await materialConsent('segundo.txt');
+    const firstGenerate = first.row.getByRole('button', { name: generateName });
+    const secondGenerate = second.row.getByRole('button', { name: generateName });
+    expect(firstGenerate).toBeDisabled();
+    expect(secondGenerate).toBeDisabled();
+    fireEvent.click(first.checkbox);
+    expect(firstGenerate).toBeEnabled();
+    expect(secondGenerate).toBeDisabled();
+    fireEvent.click(second.checkbox);
+    expect(first.checkbox).not.toBeChecked();
+    expect(firstGenerate).toBeDisabled();
+    expect(secondGenerate).toBeEnabled();
+    expect(request).not.toHaveBeenCalled();
+
+    fireEvent.click(secondGenerate);
+    expect(second.checkbox).not.toBeChecked();
+    expect(await screen.findByRole('alert')).toHaveTextContent('A sessão do Cloudflare Access expirou ou é inválida.');
+    await waitFor(() => expect(second.checkbox).toBeEnabled());
+    expect(secondGenerate).toBeDisabled();
+    expect(request).toHaveBeenCalledTimes(1);
+    expectPrivateRequest(request.mock.calls[0], secondSource);
+
+    fireEvent.click(second.checkbox);
+    fireEvent.click(second.row.getByRole('button', { name: /Complementar nível 1/ }));
+    await screen.findByText(/Este lote não produziu itens novos validados/);
+    await waitFor(() => expect(second.checkbox).toBeEnabled());
+    expect(second.checkbox).not.toBeChecked();
+    expect(secondGenerate).toBeDisabled();
+    expect(request).toHaveBeenCalledTimes(2);
+    expectPrivateRequest(request.mock.calls[1], secondSource);
+  });
+
+  it('resets consent after adding or removing files and sends only the batch authorized at save', async () => {
+    const request = fixtureAuth();
+    render(<StudyMaterialImporter disciplineId="software" />);
+    stage(['primeiro.txt', firstSource], ['segundo.txt', secondSource]);
+    const uploadConsent = screen.getByRole('checkbox', { name: uploadConsentName });
+    fireEvent.click(uploadConsent);
+    stage(['posterior.txt', laterSource]);
+    expect(uploadConsent).not.toBeChecked();
+    fireEvent.click(uploadConsent);
+    fireEvent.click(screen.getByRole('button', { name: 'Remover posterior.txt' }));
+    expect(uploadConsent).not.toBeChecked();
+    fireEvent.click(uploadConsent);
+    expect(request).not.toHaveBeenCalled();
+    await saveStaged();
+
+    expect(request).toHaveBeenCalledTimes(2);
+    expectPrivateRequest(request.mock.calls[0], firstSource);
+    expectPrivateRequest(request.mock.calls[1], secondSource);
+    const first = await materialConsent('primeiro.txt');
+    expect(first.checkbox).not.toBeChecked();
+    expect(first.row.getByRole('button', { name: generateName })).toBeDisabled();
+
+    fireEvent.click(first.checkbox);
+    stage(['posterior.txt', laterSource]);
+    expect(screen.getByRole('checkbox', { name: uploadConsentName })).not.toBeChecked();
+    await saveStaged();
+    expect((await materialConsent('posterior.txt')).checkbox).not.toBeChecked();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it('discards upload consent when the dialog is canceled', async () => {
+    const request = fixtureAuth();
+    const closeUpload = () => view.rerender(<StudyMaterialImporter disciplineId="software" uploadOpen={false} />);
+    const view = render(<StudyMaterialImporter disciplineId="software" uploadOpen
+      onCloseUpload={closeUpload} />);
+    stage(['primeiro.txt', firstSource]);
+    fireEvent.click(screen.getByRole('checkbox', { name: uploadConsentName }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Descartar alterações' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    view.rerender(<StudyMaterialImporter disciplineId="software" uploadOpen onCloseUpload={closeUpload} />);
+    stage(['segundo.txt', secondSource]);
+    expect(screen.getByRole('checkbox', { name: uploadConsentName })).not.toBeChecked();
+    await saveStaged();
+    expect((await materialConsent('segundo.txt')).checkbox).not.toBeChecked();
+    expect(request).not.toHaveBeenCalled();
   });
 });

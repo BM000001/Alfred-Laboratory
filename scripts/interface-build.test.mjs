@@ -12,18 +12,20 @@ test('versions only the shell and validates its assets before activating', async
   const deleted = [];
   const connection = { onLine: true };
   const staticAsset = base + 'assets/app-AbCd1234.js';
+  const fontAsset = base + 'assets/noto-Regular1.ttf';
   let network = true;
   let servedBuild = '0000000000000000';
   let failAssets = true;
-  const entry = '<script src="assets/app-AbCd1234.js"></script><link href="assets/new.css">';
+  const entry = '<script src="assets/app-AbCd1234.js"></script><link href="assets/new.css"><link as="font" href="assets/noto-Regular1.ttf">';
   const cache = {
     addAll: async (requests) => {
-      assert.deepEqual(Array.from(requests, ({ url }) => url), [base + 'assets/app-AbCd1234.js', base + 'assets/new.css']);
+      assert.deepEqual(Array.from(requests, ({ url }) => url), [staticAsset, base + 'assets/new.css', fontAsset]);
       if (failAssets) throw new Error('asset missing');
     },
     put: async (url, response) => { writes.push([url, await response.text()]); },
     match: async (request, options) => {
-      if (request.url === staticAsset && options?.ignoreVary) return new Response('cached module');
+      if (options?.ignoreVary && request.url === staticAsset) return new Response('cached module');
+      if (options?.ignoreVary && request.url === fontAsset) return new Response('cached font');
       const found = writes.find(([url]) => url === (request.url ?? request));
       return found && new Response(found[1]);
     },
@@ -68,6 +70,8 @@ test('versions only the shell and validates its assets before activating', async
   assert.match(await cachedNavigation.text(), new RegExp(build));
   const module = await run('fetch', { request: { method: 'GET', url: staticAsset, mode: 'cors' } });
   assert.equal(await module.text(), 'cached module');
+  const font = await run('fetch', { request: { method: 'GET', url: fontAsset, mode: 'cors' } });
+  assert.equal(await font.text(), 'cached font');
 });
 
 test('imports only the new visual system and uses the same base for PWA links', async () => {

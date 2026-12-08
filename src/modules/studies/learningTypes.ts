@@ -1,3 +1,5 @@
+import type { CurriculumEvent } from './curriculum/progressEvent';
+
 export type StudyLearningContext = 'technical' | 'football' | 'sports' | 'series' | 'games' | 'daily';
 
 export interface StudyLearningProgress {
@@ -7,6 +9,7 @@ export interface StudyLearningProgress {
   completedAt: string;
   context: StudyLearningContext;
   practiceScore?: number;
+  curriculum?: CurriculumEvent;
 }
 
 export interface StudyLearningUnit {

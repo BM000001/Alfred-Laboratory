@@ -2,7 +2,7 @@ name: Studies WebKit mobile regression
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, codex/contas-e-progressao]
     paths:
       - 'src/app/**'
       - 'src/styles/**'
@@ -10,6 +10,8 @@ on:
       - 'src/modules/studies/**'
       - 'src/storage/studyCleanup.ts'
       - 'scripts/studies-webkit-smoke.py'
+      - 'scripts/curriculum-browser-smoke.py'
+      - 'scripts/stamp-release.mjs'
       - '.github/workflows/studies-webkit.yml'
   workflow_dispatch:
 
@@ -38,7 +40,11 @@ jobs:
         run: |
           python -m pip install playwright==1.65.1
           python -m playwright install --with-deps webkit
+      - name: Unit and persistence regressions
+        run: npm test
       - name: Build offline production shell
         run: npm run build
       - name: Verify learning tools, IndexedDB and offline reload in WebKit
         run: python scripts/studies-webkit-smoke.py
+      - name: Verify authored curricula and media in offline WebKit
+        run: python scripts/curriculum-browser-smoke.py
