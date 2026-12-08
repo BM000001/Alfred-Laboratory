@@ -99,7 +99,8 @@ def exercise(page, title):
     page.get_by_role("button", name="Todas as trilhas", exact=False).click()
 
 
-def run(browser, url, width, height):
+def run(browser, server, width, height):
+    url = f"http://127.0.0.1:{server.server_port}/"
     context = browser.new_context(viewport={"width": width, "height": height}, has_touch=width < 500)
     page = context.new_page()
     page.set_default_timeout(12_000)
@@ -109,10 +110,14 @@ def run(browser, url, width, height):
     try:
         page.goto(url, wait_until="domcontentloaded")
         page.wait_for_function("Boolean(navigator.serviceWorker.controller)")
-        # First launch of the curricula happens offline, before loading the curriculum's lazy chunk.
-        context.set_offline(True)
+        # Cut the origin before the first curriculum opens. Playwright's set_offline can
+        # abort WebKit navigation before the installed service worker handles it.
+        server.shutdown()
+        server.server_close()
         page.reload(wait_until="domcontentloaded")
         open_catalog(page)
+        for font in ['400 1em "Alfred Noto"', '700 1em "Alfred Noto"', '400 1em "Alfred Noto Serif"']:
+            assert page.evaluate("async font => (await document.fonts.load(font)).length > 0", font), font
         for title in PROGRAMS:
             exercise(page, title)
         page.close()
@@ -151,19 +156,22 @@ def main():
     parser.add_argument("--sizes", nargs="+", default=["320x568", "390x844", "1280x800"])
     args = parser.parse_args()
     handler = partial(Handler, directory=ROOT / "dist")
-    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright() as playwright:
-        Thread(target=server.serve_forever, daemon=True).start()
+    with sync_playwright() as playwright:
         browser_type = getattr(playwright, args.browser)
         executable = args.executable or (which("chromium") if args.browser == "chromium" else None)
         browser = browser_type.launch(executable_path=executable)
         try:
             for size in args.sizes:
                 width, height = map(int, size.split("x"))
-                run(browser, f"http://127.0.0.1:{server.server_port}/", width, height)
+                with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+                    Thread(target=server.serve_forever, daemon=True).start()
+                    try:
+                        run(browser, server, width, height)
+                    finally:
+                        server.shutdown()
                 print(f"PASS {args.browser} {browser.version} {size}: 4 trilhas, gráfico, áudio, offline e persistência", flush=True)
         finally:
             browser.close()
-            server.shutdown()
 
 
 if __name__ == "__main__":

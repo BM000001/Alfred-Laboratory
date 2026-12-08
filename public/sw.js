@@ -69,7 +69,7 @@ self.addEventListener('fetch', (event) => {
       (request.mode === 'navigate' && self.navigator.onLine !== false))) return;
 
   const isOcrAsset = url.pathname.includes(scope.pathname + 'ocr/');
-  const isFingerprintedEntrypoint = url.pathname.startsWith(scope.pathname + 'assets/') && /-[\w-]{8,}\.(?:m?js|css)$/.test(url.pathname);
+  const isFingerprintedAsset = url.pathname.startsWith(scope.pathname + 'assets/') && /-[\w-]{8,}\.(?:m?js|css|woff2?|ttf)$/.test(url.pathname);
   const isBlocklyMedia = url.pathname.startsWith(scope.pathname + 'blockly-media/');
   const isAppAsset = isBlocklyMedia || request.mode === 'navigate' || url.pathname.includes('/assets/') ||
     url.pathname.endsWith('.webmanifest') || /\/(?:apple-touch-icon-180|icon-192|icon-512|icon-maskable-512)\.png$/.test(url.pathname);
@@ -94,9 +94,9 @@ self.addEventListener('fetch', (event) => {
       return response;
     } catch (error) {
       if (cached) return cached;
-      // The precache fetch omits Origin, while a module request can send it.
-      // This fallback is only for immutable same-origin JS/CSS build assets.
-      if (isFingerprintedEntrypoint) {
+      // The precache fetch omits Origin, while module and font requests can send it.
+      // This fallback is only for immutable same-origin build assets.
+      if (isFingerprintedAsset) {
         const staticAsset = await cache.match(request, { ignoreVary: true });
         if (staticAsset) return staticAsset;
       }
